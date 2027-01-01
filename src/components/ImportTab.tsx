@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Platform,
   Pressable,
@@ -17,8 +18,16 @@ import * as Haptics from 'expo-haptics';
 import * as Linking from 'expo-linking';
 import { getCategoryConfig } from '../constants/categories';
 import { importTransactionsBatch } from '../db/database';
+import { supabase } from '../lib/supabase';
 import { Colors, Shadows, formatCurrency } from '../theme';
 import { ImportResult } from '../types';
+import {
+  SILENT_CAPTURE_ENDPOINT,
+  getOrCreateWebhookToken,
+  rotateWebhookToken,
+  syncInboxTransactions,
+  testSilentCapture,
+} from '../utils/cloudSync';
 import { buildSampleCarrierCsv, parseCarrierCsv } from '../utils/csvImporter';
 
 interface ImportTabProps {
@@ -54,6 +63,107 @@ export const ImportTab: React.FC<ImportTabProps> = ({
   const [sampleIndex, setSampleIndex] = useState(0);
   const [rawNotifText, setRawNotifText] = useState('');
   const [showShortcutGuide, setShowShortcutGuide] = useState(false);
+
+  // 零彈窗背景靜默入帳（Supabase Edge Function）
+  const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
+  const [webhookToken, setWebhookToken] = useState<string | null>(null);
+  const [loadingToken, setLoadingToken] = useState(false);
+  const [testingSilent, setTestingSilent] = useState(false);
+  const [copiedSilentKind, setCopiedSilentKind] = useState<string | null>(null);
+  const [showSilentGuide, setShowSilentGuide] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    const loadTokenIfSignedIn = async () => {
+      const { data } = await supabase.auth.getSession();
+      const email = data.session?.user?.email ?? null;
+      if (!mounted) return;
+      setSignedInEmail(email);
+      if (email) {
+        setLoadingToken(true);
+        try {
+          const tok = await getOrCreateWebhookToken();
+          if (mounted) setWebhookToken(tok);
+        } catch {
+          // ignore
+        } finally {
+          if (mounted) setLoadingToken(false);
+        }
+      } else {
+        setWebhookToken(null);
+      }
+    };
+    void loadTokenIfSignedIn();
+    const { data: listener } = supabase.auth.onAuthStateChange(() => {
+      void loadTokenIfSignedIn();
+    });
+    return () => {
+      mounted = false;
+      listener.subscription.unsubscribe();
+    };
+  }, []);
+
+  const handleCopySilentUrl = async (kind: 'apple_pay' | 'email' | 'voice') => {
+    if (!webhookToken) return;
+    let textToCopy = '';
+    if (kind === 'apple_pay') {
+      textToCopy = `${SILENT_CAPTURE_ENDPOINT}?token=${webhookToken}&source=apple_pay&amount=`;
+    } else if (kind === 'email') {
+      textToCopy = `${SILENT_CAPTURE_ENDPOINT}?token=${webhookToken}&source=email&text=`;
+    } else {
+      textToCopy = `${SILENT_CAPTURE_ENDPOINT}?token=${webhookToken}&source=voice_shortcut&text=`;
+    }
+    await Clipboard.setStringAsync(textToCopy);
+    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    setCopiedSilentKind(kind);
+    setTimeout(() => setCopiedSilentKind(null), 2000);
+  };
+
+  const handleTestSilentBackground = async () => {
+    if (!webhookToken) return;
+    setTestingSilent(true);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    try {
+      const res = await testSilentCapture(webhookToken, '牛肉麵 180');
+      await syncInboxTransactions();
+      onDataChanged();
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      Alert.alert(
+        '背景靜默入帳測試成功！',
+        `${res.message}\n\n已自動同步回你的本機帳本，切換回首頁就能看到這筆「牛肉麵 NT$180」喔！`
+      );
+    } catch (err) {
+      Alert.alert('測試失敗', String(err instanceof Error ? err.message : err));
+    } finally {
+      setTestingSilent(false);
+    }
+  };
+
+  const handleRotateWebhookToken = () => {
+    Alert.alert(
+      '重新產生背景入帳金鑰？',
+      '重設後原本設定在 iPhone 捷徑裡的舊網址會立即失效，需要重新貼上新網址。',
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '確定重設',
+          style: 'destructive',
+          onPress: async () => {
+            setLoadingToken(true);
+            try {
+              const tok = await rotateWebhookToken();
+              setWebhookToken(tok);
+              Alert.alert('金鑰已更新', '請重新複製網址更新到你的 iPhone 捷徑。');
+            } catch (err) {
+              Alert.alert('更新失敗', String(err instanceof Error ? err.message : err));
+            } finally {
+              setLoadingToken(false);
+            }
+          },
+        },
+      ]
+    );
+  };
 
   // 依據目前執行環境自動產生對應網址（Expo Go 為 exp://.../--/add，獨立 App 為 quickledger://add）
   const baseAddUrl = useMemo(() => Linking.createURL('add'), []);
@@ -219,6 +329,183 @@ export const ImportTab: React.FC<ImportTabProps> = ({
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}
     >
+      {/* Card 0: Silent Background Cloud Capture (Zero Safari Popup!) */}
+      <View style={styles.silentCard}>
+        <View style={styles.silentBadgeRow}>
+          <View style={styles.silentBadge}>
+            <Ionicons name="flash" size={12} color="#0F172A" />
+            <Text style={styles.silentBadgeText}>零彈窗推薦</Text>
+          </View>
+          {webhookToken ? (
+            <Pressable onPress={handleRotateWebhookToken} hitSlop={8}>
+              <Text style={styles.rotateText}>重設金鑰</Text>
+            </Pressable>
+          ) : null}
+        </View>
+
+        <Text style={styles.silentTitle}>背景靜默入帳（不跳 Safari！）</Text>
+        <Text style={styles.silentSubtitle}>
+          用 iPhone 捷徑「取得 URL 內容（Get Contents of URL）」在背景偷偷送出，Apple Pay 嗶卡、銀行信、甚至 iPhone 15 Pro 側邊動作按鈕語音記帳都完全不打斷畫面，下次開 App 自動匯入！
+        </Text>
+
+        {!signedInEmail ? (
+          <View style={styles.silentLoginNotice}>
+            <Ionicons name="lock-closed-outline" size={16} color="#FDE68A" />
+            <Text style={styles.silentLoginNoticeText}>
+              請先到首頁右上角點「登入同步」登入雲端帳號，即可自動產生你的專屬靜默入帳網址。
+            </Text>
+          </View>
+        ) : loadingToken ? (
+          <View style={styles.silentLoadingRow}>
+            <ActivityIndicator size="small" color="#5EEAD4" />
+            <Text style={styles.silentLoadingText}>正在載入專屬金鑰...</Text>
+          </View>
+        ) : webhookToken ? (
+          <>
+            <View style={styles.silentBtnGrid}>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.silentCopyBtn,
+                  pressed && { opacity: 0.85 },
+                ]}
+                onPress={() => handleCopySilentUrl('apple_pay')}
+              >
+                <Ionicons
+                  name={
+                    copiedSilentKind === 'apple_pay'
+                      ? 'checkmark-circle'
+                      : 'card-outline'
+                  }
+                  size={15}
+                  color="#0F172A"
+                />
+                <Text style={styles.silentCopyBtnText}>
+                  {copiedSilentKind === 'apple_pay'
+                    ? '已複製 Apple Pay 網址'
+                    : '複製 Apple Pay 靜默網址'}
+                </Text>
+              </Pressable>
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.silentCopyBtnSecondary,
+                  pressed && { opacity: 0.85 },
+                ]}
+                onPress={() => handleCopySilentUrl('voice')}
+              >
+                <Ionicons
+                  name={
+                    copiedSilentKind === 'voice'
+                      ? 'checkmark-circle'
+                      : 'mic-outline'
+                  }
+                  size={15}
+                  color="#5EEAD4"
+                />
+                <Text style={styles.silentCopyBtnSecText}>
+                  {copiedSilentKind === 'voice'
+                    ? '已複製語音/動作按鈕網址'
+                    : '複製動作按鈕／語音秒記網址'}
+                </Text>
+              </Pressable>
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.silentCopyBtnSecondary,
+                  pressed && { opacity: 0.85 },
+                ]}
+                onPress={() => handleCopySilentUrl('email')}
+              >
+                <Ionicons
+                  name={
+                    copiedSilentKind === 'email'
+                      ? 'checkmark-circle'
+                      : 'mail-outline'
+                  }
+                  size={15}
+                  color="#5EEAD4"
+                />
+                <Text style={styles.silentCopyBtnSecText}>
+                  {copiedSilentKind === 'email'
+                    ? '已複製銀行信/簡訊網址'
+                    : '複製銀行信／簡訊靜默網址'}
+                </Text>
+              </Pressable>
+            </View>
+
+            <Pressable
+              style={({ pressed }) => [
+                styles.silentTestBtn,
+                pressed && { opacity: 0.85 },
+                testingSilent && { opacity: 0.6 },
+              ]}
+              onPress={handleTestSilentBackground}
+              disabled={testingSilent}
+            >
+              {testingSilent ? (
+                <ActivityIndicator size="small" color="#F8FAFC" />
+              ) : (
+                <>
+                  <Ionicons name="flask-outline" size={15} color="#F8FAFC" />
+                  <Text style={styles.silentTestBtnText}>
+                    立即測試背景靜默入帳（牛肉麵 NT$180）
+                  </Text>
+                </>
+              )}
+            </Pressable>
+
+            <Pressable
+              style={styles.silentGuideToggle}
+              onPress={() => setShowSilentGuide((v) => !v)}
+            >
+              <Text style={styles.silentGuideToggleText}>
+                {showSilentGuide
+                  ? '收合設定教學（Apple Pay & 動作按鈕）'
+                  : '看 30 秒設定教學：不跳 Safari & iPhone 15 Pro 動作按鈕'}
+              </Text>
+              <Ionicons
+                name={showSilentGuide ? 'chevron-up' : 'chevron-down'}
+                size={16}
+                color="#94A3B8"
+              />
+            </Pressable>
+
+            {showSilentGuide ? (
+              <View style={styles.silentGuideBox}>
+                <Text style={styles.silentGuideHeading}>
+                  玩法 ①：Apple Pay 嗶卡「零彈窗」背景記帳
+                </Text>
+                <Text style={styles.silentGuideStep}>
+                  1. 把原本 Shortcuts 自動化裡的最後一步 Open URL 刪掉。
+                </Text>
+                <Text style={styles.silentGuideStep}>
+                  2. Text 貼上上方「Apple Pay 靜默網址」，接上 Amount + &merchant= + URL Encoded Text。
+                </Text>
+                <Text style={styles.silentGuideStep}>
+                  3. 改加動作 Get Contents of URL（取得 URL 內容），輸入選 Text → 完成！以後嗶卡完全不開 Safari。
+                </Text>
+
+                <Text style={[styles.silentGuideHeading, { marginTop: 10 }]}>
+                  玩法 ②：iPhone 15 Pro 動作按鈕「免開 App 一句話／語音秒記」
+                </Text>
+                <Text style={styles.silentGuideStep}>
+                  1. 在捷徑新增一個捷徑「秒記」，加入動作 Ask for Input（輸入提示填：消費內容與金額，或用 Dictate Text 語音聽寫）。
+                </Text>
+                <Text style={styles.silentGuideStep}>
+                  2. 加入 URL Encode，把剛輸入的文字編碼。
+                </Text>
+                <Text style={styles.silentGuideStep}>
+                  3. 加入 Text 貼上「動作按鈕／語音秒記網址」＋ URL Encoded Text → 再加 Get Contents of URL。
+                </Text>
+                <Text style={styles.silentGuideStep}>
+                  4. 到 iPhone「設定 → 動作按鈕 → 捷徑」選剛剛的「秒記」。付完現金／LINE Pay 按一下側邊鍵講「牛肉麵 180」就記完了！
+                </Text>
+              </View>
+            ) : null}
+          </>
+        ) : null}
+      </View>
+
       {/* Card 1: Apple Pay Shortcuts Auto-Log */}
       <View style={styles.heroCard}>
         <View style={styles.heroHeaderRow}>
@@ -875,5 +1162,157 @@ const styles = StyleSheet.create({
     color: Colors.inkMuted,
     marginTop: 6,
     lineHeight: 17,
+  },
+  silentCard: {
+    backgroundColor: '#0B1324',
+    borderRadius: 22,
+    padding: 18,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#1E3A5F',
+    ...Shadows.floating,
+  },
+  silentBadgeRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  silentBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#5EEAD4',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  silentBadgeText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  rotateText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#94A3B8',
+  },
+  silentTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginBottom: 4,
+  },
+  silentSubtitle: {
+    fontSize: 12,
+    color: '#CBD5E1',
+    lineHeight: 18,
+    marginBottom: 14,
+  },
+  silentLoginNotice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(253, 230, 138, 0.12)',
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(253, 230, 138, 0.25)',
+  },
+  silentLoginNoticeText: {
+    flex: 1,
+    fontSize: 12,
+    color: '#FDE68A',
+    lineHeight: 18,
+  },
+  silentLoadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 10,
+  },
+  silentLoadingText: {
+    fontSize: 13,
+    color: '#94A3B8',
+  },
+  silentBtnGrid: {
+    gap: 8,
+    marginBottom: 10,
+  },
+  silentCopyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#5EEAD4',
+    paddingVertical: 11,
+    borderRadius: 12,
+  },
+  silentCopyBtnText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  silentCopyBtnSecondary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#1E293B',
+    borderWidth: 1,
+    borderColor: '#334155',
+    paddingVertical: 10,
+    borderRadius: 12,
+  },
+  silentCopyBtnSecText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#E2E8F0',
+  },
+  silentTestBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#0F766E',
+    paddingVertical: 11,
+    borderRadius: 12,
+    marginBottom: 10,
+  },
+  silentTestBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#F8FAFC',
+  },
+  silentGuideToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 6,
+  },
+  silentGuideToggleText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#94A3B8',
+  },
+  silentGuideBox: {
+    marginTop: 10,
+    backgroundColor: '#111827',
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#1F2937',
+  },
+  silentGuideHeading: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#5EEAD4',
+    marginBottom: 5,
+  },
+  silentGuideStep: {
+    fontSize: 12,
+    color: '#CBD5E1',
+    lineHeight: 18,
+    marginBottom: 4,
   },
 });

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   Modal,
   Platform,
   Pressable,
@@ -34,7 +35,10 @@ import {
   setAnalyticsUserId,
   trackEvent,
 } from './src/utils/analytics';
-import { updateUserPassword } from './src/utils/cloudSync';
+import {
+  syncInboxTransactions,
+  updateUserPassword,
+} from './src/utils/cloudSync';
 import { parseNotificationText } from './src/utils/notificationParser';
 import { configureNotificationHandler } from './src/utils/notifications';
 
@@ -113,6 +117,34 @@ function MainApp() {
   const [showNewPw, setShowNewPw] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
 
+  const lastHandledRef = useRef<{ url: string; ts: number }>({ url: '', ts: 0 });
+  const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inboxSyncingRef = useRef(false);
+
+  const runInboxSync = useCallback(async () => {
+    if (inboxSyncingRef.current) return;
+    inboxSyncingRef.current = true;
+    try {
+      const { synced, merged } = await syncInboxTransactions();
+      if (synced > 0 || merged > 0) {
+        setDataVersion((v) => v + 1);
+        const msg =
+          synced > 0
+            ? `⚡ 已自動同步 ${synced} 筆背景靜默入帳！`
+            : `🔗 已合併 ${merged} 筆背景重複通知！`;
+        setAutoBanner(msg);
+        if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+        bannerTimerRef.current = setTimeout(() => {
+          setAutoBanner(null);
+        }, 3500);
+      }
+    } catch {
+      // 離線時靜默略過
+    } finally {
+      inboxSyncingRef.current = false;
+    }
+  }, []);
+
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
       if (data.session?.user?.id) {
@@ -123,6 +155,9 @@ function MainApp() {
       (event, session) => {
         if (session?.user?.id) {
           identifyAnalyticsUser(session.user.id);
+          if (event === 'SIGNED_IN') {
+            void runInboxSync();
+          }
         } else {
           setAnalyticsUserId(null);
         }
@@ -134,7 +169,35 @@ function MainApp() {
     return () => {
       listener.subscription.unsubscribe();
     };
-  }, []);
+  }, [runInboxSync]);
+
+  // App 啟動與切回前景時，自動同步雲端「背景靜默入帳」收件匣
+  useEffect(() => {
+    if (!ready) return;
+    void runInboxSync();
+
+    const appStateSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        void runInboxSync();
+      }
+    });
+
+    const handleVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void runInboxSync();
+      }
+    };
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
+
+    return () => {
+      appStateSub.remove();
+      if (Platform.OS === 'web' && typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
+    };
+  }, [ready, runInboxSync]);
 
   const handleConfirmNewPassword = async () => {
     if (newPassword.length < 6) {
@@ -162,9 +225,6 @@ function MainApp() {
       setSavingPassword(false);
     }
   };
-
-  const lastHandledRef = useRef<{ url: string; ts: number }>({ url: '', ts: 0 });
-  const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showAutoBanner = useCallback((msg: string) => {
     setAutoBanner(msg);

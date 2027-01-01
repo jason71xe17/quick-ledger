@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Keyboard,
@@ -32,6 +32,7 @@ import { supabase } from '../lib/supabase';
 import { Colors, Shadows, formatCurrency } from '../theme';
 import { Transaction, TransactionType } from '../types';
 import { trackEvent } from '../utils/analytics';
+import { parseQuickPhrase } from '../utils/quickPhraseParser';
 import { CloudAccountCard } from './CloudAccountCard';
 import {
   addDaysToToday,
@@ -69,6 +70,136 @@ export const QuickAddTab: React.FC<QuickAddTabProps> = ({
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [cloudModalVisible, setCloudModalVisible] = useState(false);
   const [cloudUserEmail, setCloudUserEmail] = useState<string | null>(null);
+
+  // 一句話 / 語音秒記
+  const [phraseText, setPhraseText] = useState('');
+  const [isListening, setIsListening] = useState(false);
+  const phraseInputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
+  const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const parsedPhrase = useMemo(() => parseQuickPhrase(phraseText), [phraseText]);
+
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // ignore
+      }
+    };
+  }, []);
+
+  const handleToggleVoice = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (isListening) {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      setIsListening(false);
+      return;
+    }
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const w = window as unknown as {
+        SpeechRecognition?: new () => {
+          lang: string;
+          interimResults: boolean;
+          continuous: boolean;
+          onresult: ((e: { results: ArrayLike<{ 0: { transcript: string } }> }) => void) | null;
+          onerror: (() => void) | null;
+          onend: (() => void) | null;
+          start: () => void;
+          stop: () => void;
+        };
+        webkitSpeechRecognition?: new () => {
+          lang: string;
+          interimResults: boolean;
+          continuous: boolean;
+          onresult: ((e: { results: ArrayLike<{ 0: { transcript: string } }> }) => void) | null;
+          onerror: (() => void) | null;
+          onend: (() => void) | null;
+          start: () => void;
+          stop: () => void;
+        };
+      };
+      const SpeechCtor = w.SpeechRecognition || w.webkitSpeechRecognition;
+      if (SpeechCtor) {
+        try {
+          const rec = new SpeechCtor();
+          rec.lang = 'zh-TW';
+          rec.interimResults = true;
+          rec.continuous = false;
+          rec.onresult = (event) => {
+            let combined = '';
+            for (let i = 0; i < event.results.length; i += 1) {
+              combined += event.results[i][0].transcript;
+            }
+            setPhraseText(combined.trim());
+          };
+          rec.onerror = () => {
+            setIsListening(false);
+          };
+          rec.onend = () => {
+            setIsListening(false);
+          };
+          recognitionRef.current = rec;
+          setIsListening(true);
+          rec.start();
+          return;
+        } catch {
+          setIsListening(false);
+        }
+      }
+    }
+
+    phraseInputRef.current?.focus();
+    showToast('請點鍵盤右下角 🎤 麥克風直接口說，例：牛肉麵 180');
+  };
+
+  const handleQuickPhraseSubmit = async () => {
+    if (!parsedPhrase) {
+      Alert.alert(
+        '還缺少金額喔',
+        '請輸入包含金額的一句話，例如：\n• 7-11 拿鐵 55\n• 昨天牛肉麵 180\n• 計程車 230'
+      );
+      return;
+    }
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      await addTransaction(
+        parsedPhrase.amount,
+        parsedPhrase.category,
+        parsedPhrase.note,
+        parsedPhrase.createdAt,
+        undefined,
+        'quick_phrase',
+        parsedPhrase.txType
+      );
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      trackEvent('add_transaction', {
+        type: parsedPhrase.txType,
+        category: parsedPhrase.category,
+        mode: 'quick_phrase',
+      });
+      const catLabel = getCategoryConfig(parsedPhrase.category).label;
+      const datePrefix =
+        parsedPhrase.dateLabel === '今天' ? '' : `（${parsedPhrase.dateLabel}）`;
+      setPhraseText('');
+      Keyboard.dismiss();
+      showToast(
+        parsedPhrase.txType === 'income'
+          ? `⚡ 已秒記收入${datePrefix} ${catLabel} +${formatCurrency(parsedPhrase.amount)}`
+          : `⚡ 已秒記${datePrefix} ${parsedPhrase.note}（${catLabel} ${formatCurrency(parsedPhrase.amount)}）`
+      );
+      onDataChanged();
+    } catch (err) {
+      Alert.alert('儲存失敗', String(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   useEffect(() => {
     let mounted = true;
@@ -395,6 +526,108 @@ export const QuickAddTab: React.FC<QuickAddTabProps> = ({
 
         {/* 3-Second Quick Input Card (hidden in full Details view) */}
         {viewMode === 'add' ? (
+        <>
+        {/* One-liner / Voice Quick Capture */}
+        <View style={styles.phraseCard}>
+          <View style={styles.phraseInputRow}>
+            <Ionicons
+              name="sparkles"
+              size={16}
+              color={Colors.primary}
+              style={{ marginRight: 6 }}
+            />
+            <TextInput
+              ref={phraseInputRef}
+              style={styles.phraseInput}
+              value={phraseText}
+              onChangeText={setPhraseText}
+              placeholder="一句話秒記：7-11 拿鐵 55、昨天計程車 230"
+              placeholderTextColor={Colors.inkMuted}
+              returnKeyType="done"
+              onSubmitEditing={handleQuickPhraseSubmit}
+            />
+            {phraseText.length > 0 ? (
+              <Pressable
+                style={styles.phraseClearBtn}
+                onPress={() => setPhraseText('')}
+                hitSlop={8}
+              >
+                <Ionicons name="close-circle" size={18} color={Colors.inkMuted} />
+              </Pressable>
+            ) : null}
+            <Pressable
+              style={({ pressed }) => [
+                styles.voiceBtn,
+                isListening && styles.voiceBtnActive,
+                pressed && { opacity: 0.8 },
+              ]}
+              onPress={handleToggleVoice}
+              hitSlop={6}
+            >
+              <Ionicons
+                name={isListening ? 'stop' : 'mic-outline'}
+                size={17}
+                color={isListening ? '#FFFFFF' : Colors.primary}
+              />
+            </Pressable>
+          </View>
+
+          {isListening ? (
+            <Text style={styles.listeningHint}>
+              正在聆聽... 請直接說「牛肉麵 180」或「昨天 7-11 拿鐵 55」
+            </Text>
+          ) : null}
+
+          {parsedPhrase ? (
+            <View style={styles.phrasePreviewRow}>
+              <View style={styles.phrasePreviewInfo}>
+                <View
+                  style={[
+                    styles.phraseCatPill,
+                    {
+                      backgroundColor: getCategoryConfig(parsedPhrase.category)
+                        .bgColor,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.phraseCatPillText,
+                      {
+                        color: getCategoryConfig(parsedPhrase.category).color,
+                      },
+                    ]}
+                  >
+                    {getCategoryConfig(parsedPhrase.category).label}
+                  </Text>
+                </View>
+                <Text style={styles.phrasePreviewNote} numberOfLines={1}>
+                  {parsedPhrase.note} · {parsedPhrase.dateLabel}
+                </Text>
+                <Text
+                  style={[
+                    styles.phrasePreviewAmount,
+                    parsedPhrase.txType === 'income' && { color: Colors.success },
+                  ]}
+                >
+                  {parsedPhrase.txType === 'income' ? '+' : ''}
+                  {formatCurrency(parsedPhrase.amount)}
+                </Text>
+              </View>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.phraseSubmitBtn,
+                  pressed && { opacity: 0.85 },
+                ]}
+                onPress={handleQuickPhraseSubmit}
+                disabled={submitting}
+              >
+                <Text style={styles.phraseSubmitText}>秒記</Text>
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+
         <View style={styles.inputCard}>
           <View style={styles.cardHeaderRow}>
             <View style={styles.typeToggleWrap}>
@@ -616,6 +849,7 @@ export const QuickAddTab: React.FC<QuickAddTabProps> = ({
             </Pressable>
           </View>
         </View>
+        </>
         ) : (
           <View style={styles.filterRow}>
             {(
@@ -1324,5 +1558,95 @@ const styles = StyleSheet.create({
   },
   deleteIconBtn: {
     padding: 4,
+  },
+  phraseCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: '#CCFBF1',
+    ...Shadows.card,
+  },
+  phraseInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  phraseInput: {
+    flex: 1,
+    fontSize: 14,
+    color: Colors.ink,
+    paddingVertical: 6,
+  },
+  phraseClearBtn: {
+    paddingHorizontal: 4,
+  },
+  voiceBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: Colors.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 6,
+  },
+  voiceBtnActive: {
+    backgroundColor: Colors.danger,
+  },
+  listeningHint: {
+    fontSize: 11,
+    color: Colors.danger,
+    fontWeight: '600',
+    marginTop: 6,
+    paddingLeft: 2,
+  },
+  phrasePreviewRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: Colors.border,
+    gap: 8,
+  },
+  phrasePreviewInfo: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  phraseCatPill: {
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  phraseCatPillText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  phrasePreviewNote: {
+    flex: 1,
+    fontSize: 12,
+    color: Colors.inkSecondary,
+    fontWeight: '600',
+  },
+  phrasePreviewAmount: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: Colors.ink,
+    fontVariant: ['tabular-nums'],
+  },
+  phraseSubmitBtn: {
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 9,
+  },
+  phraseSubmitText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
   },
 });

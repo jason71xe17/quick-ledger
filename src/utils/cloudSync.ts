@@ -1,9 +1,11 @@
 import { Platform } from 'react-native';
 import {
   QuickLedgerBackupPayload,
+  addTransaction,
   exportFullBackupPayload,
+  upsertAutoTransaction,
 } from '../db/database';
-import { supabase } from '../lib/supabase';
+import { SUPABASE_URL, supabase } from '../lib/supabase';
 import {
   restoreBackupAndReschedule,
   validateBackupPayload,
@@ -191,4 +193,156 @@ export async function pullLedgerFromCloud(): Promise<{
     throw new Error('雲端目前還沒有備份資料，請先在舊裝置按「上傳本機到雲端」。');
   }
   return restoreBackupAndReschedule(meta.payload);
+}
+
+// ---------------------------------------------------------------------------
+// 零彈窗背景靜默入帳（Supabase Edge Function + inbox_transactions）
+// ---------------------------------------------------------------------------
+
+export const SILENT_CAPTURE_ENDPOINT = `${SUPABASE_URL}/functions/v1/silent-capture`;
+
+function generateWebhookToken(): string {
+  const bytes = new Uint8Array(24);
+  if (
+    typeof globalThis !== 'undefined' &&
+    globalThis.crypto &&
+    typeof globalThis.crypto.getRandomValues === 'function'
+  ) {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function getOrCreateWebhookToken(): Promise<string> {
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) throw new Error('請先登入雲端帳號');
+
+  const { data: existing, error: readErr } = await supabase
+    .from('user_webhook_tokens')
+    .select('token')
+    .eq('user_id', user.id)
+    .maybeSingle();
+
+  if (readErr) throw new Error(readErr.message);
+  if (existing?.token) return existing.token;
+
+  const token = generateWebhookToken();
+  const { error: insertErr } = await supabase
+    .from('user_webhook_tokens')
+    .insert({ user_id: user.id, token });
+
+  if (insertErr) throw new Error(insertErr.message);
+  return token;
+}
+
+export async function rotateWebhookToken(): Promise<string> {
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) throw new Error('請先登入雲端帳號');
+
+  const token = generateWebhookToken();
+  const nowIso = new Date().toISOString();
+  const { error } = await supabase.from('user_webhook_tokens').upsert(
+    { user_id: user.id, token, rotated_at: nowIso },
+    { onConflict: 'user_id' }
+  );
+  if (error) throw new Error(error.message);
+  return token;
+}
+
+export async function syncInboxTransactions(): Promise<{
+  synced: number;
+  merged: number;
+}> {
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  const userId = session?.user?.id;
+  if (!userId) return { synced: 0, merged: 0 };
+
+  const { data: rows, error } = await supabase
+    .from('inbox_transactions')
+    .select('id, amount, tx_type, category, note, source, occurred_at')
+    .eq('user_id', userId)
+    .is('synced_at', null)
+    .order('occurred_at', { ascending: true })
+    .limit(100);
+
+  if (error || !rows || rows.length === 0) {
+    return { synced: 0, merged: 0 };
+  }
+
+  let synced = 0;
+  let merged = 0;
+  const processedIds: number[] = [];
+
+  for (const row of rows) {
+    try {
+      if (row.tx_type === 'income') {
+        await addTransaction(
+          row.amount,
+          row.category || 'inc_other',
+          row.note || '背景入帳收入',
+          row.occurred_at,
+          undefined,
+          row.source || 'shortcut',
+          'income'
+        );
+        synced += 1;
+      } else {
+        const res = await upsertAutoTransaction({
+          amount: row.amount,
+          category: row.category || 'other',
+          note: row.note || '背景入帳',
+          source: row.source || 'shortcut',
+          createdAt: row.occurred_at,
+        });
+        if (res.status === 'merged') merged += 1;
+        else synced += 1;
+      }
+      processedIds.push(row.id);
+    } catch {
+      // 單筆失敗不中斷其餘同步
+    }
+  }
+
+  if (processedIds.length > 0) {
+    await supabase
+      .from('inbox_transactions')
+      .update({ synced_at: new Date().toISOString() })
+      .in('id', processedIds);
+  }
+
+  return { synced, merged };
+}
+
+export async function testSilentCapture(
+  token: string,
+  sampleText: string
+): Promise<{ ok: boolean; message: string }> {
+  const res = await fetch(SILENT_CAPTURE_ENDPOINT, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      token,
+      text: sampleText,
+      source: 'voice_shortcut',
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    message?: string;
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || '背景入帳測試失敗');
+  }
+  return { ok: true, message: data.message || '已成功寫入雲端收件匣' };
 }
