@@ -86,6 +86,35 @@ export function calculateMonthlyAmortization(
 }
 
 /**
+ * 反向推算剩餘期數(月)：依目前剩餘本金、年利率(%)、每月還款金額，以本息平均攤還公式反推還清期數
+ * 若每月還款金額小於等於單月利息則無法攤還本金，回傳 null
+ */
+export function estimateRemainingMonths(
+  remainingPrincipal: number,
+  annualRatePercent: number,
+  monthlyPayment: number,
+  graceMonthsRemaining: number = 0
+): number | null {
+  if (remainingPrincipal <= 0 || monthlyPayment <= 0) return null;
+  const grace = Math.max(0, Math.round(graceMonthsRemaining));
+  const monthlyRate = Math.max(0, annualRatePercent) / 100 / 12;
+
+  if (monthlyRate <= 0) {
+    return Math.max(1, Math.ceil(remainingPrincipal / monthlyPayment)) + grace;
+  }
+
+  const monthlyInterest = remainingPrincipal * monthlyRate;
+  if (monthlyPayment <= monthlyInterest) {
+    return null;
+  }
+
+  const rawMonths =
+    -Math.log(1 - monthlyInterest / monthlyPayment) / Math.log(1 + monthlyRate);
+  if (!Number.isFinite(rawMonths) || rawMonths <= 0) return null;
+  return Math.max(1, Math.round(rawMonths)) + grace;
+}
+
+/**
  * 寬限期只還利息：計算每月應繳利息
  */
 export function calculateGraceInterestPayment(

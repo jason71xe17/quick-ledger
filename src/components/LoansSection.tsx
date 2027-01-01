@@ -31,6 +31,7 @@ import {
   calculateGraceInterestPayment,
   calculateMonthlyAmortization,
   calculatePostGracePayment,
+  estimateRemainingMonths,
   splitLoanPayment,
 } from '../utils/finance';
 import {
@@ -68,6 +69,7 @@ export const LoansSection: React.FC<LoansSectionProps> = ({
   const [remindEnabled, setRemindEnabled] = useState(true);
   const [remindDaysText, setRemindDaysText] = useState('3');
   const [note, setNote] = useState('');
+  const [monthsCalcNote, setMonthsCalcNote] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     const rows = await getAllLoans();
@@ -130,6 +132,7 @@ export const LoansSection: React.FC<LoansSectionProps> = ({
     setRemindEnabled(true);
     setRemindDaysText('3');
     setNote('');
+    setMonthsCalcNote(null);
     setModalVisible(true);
   };
 
@@ -148,6 +151,7 @@ export const LoansSection: React.FC<LoansSectionProps> = ({
     setRemindEnabled(loan.remind_enabled === 1);
     setRemindDaysText(String(loan.remind_days_before ?? 3));
     setNote(loan.note);
+    setMonthsCalcNote(null);
     setModalVisible(true);
   };
 
@@ -190,6 +194,51 @@ export const LoansSection: React.FC<LoansSectionProps> = ({
         : calculateMonthlyAmortization(principal, rate, months);
     Haptics.selectionAsync();
     setMonthlyPaymentText(String(calc));
+  };
+
+  const handleAutoCalcMonths = () => {
+    const remaining =
+      Number(remainingPrincipalText) || Number(principalTotalText) || 0;
+    const total = Number(principalTotalText) || 0;
+    const rate = Number(annualRateText) || 0;
+    const payment = Number(monthlyPaymentText) || 0;
+    const grace = Math.max(0, Math.round(Number(graceMonthsText) || 0));
+
+    if (remaining <= 0 || payment <= 0) {
+      Alert.alert(
+        '請先填寫本金與月繳金額',
+        '填好「目前剩餘本金」、「年利率」與「每月還款金額」，即可由月繳反推剩餘期數！'
+      );
+      return;
+    }
+
+    const estMonths = estimateRemainingMonths(remaining, rate, payment, grace);
+    if (estMonths === null) {
+      const minInterest = Math.round(remaining * (rate / 100 / 12));
+      Alert.alert(
+        '無法推算還清期數',
+        `目前填寫的每月還款金額（${formatCurrency(payment)}）小於或等於單月利息（約 ${formatCurrency(minInterest)}），無法攤還本金；請確認利率與月繳金額是否正確。`
+      );
+      return;
+    }
+
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    setRemainingMonthsText(String(estMonths));
+
+    const yrs = Math.floor(estMonths / 12);
+    const mos = estMonths % 12;
+    const durLabel =
+      yrs > 0 ? (mos > 0 ? `${yrs} 年 ${mos} 個月` : `${yrs} 年`) : `${mos} 個月`;
+
+    let extra = '';
+    if (total > remaining) {
+      const estTotal = estimateRemainingMonths(total, rate, payment, 0);
+      if (estTotal && estTotal > estMonths) {
+        const paid = estTotal - estMonths;
+        extra = ` · 推估原總期數約 ${estTotal} 期（已還約 ${paid} 期）`;
+      }
+    }
+    setMonthsCalcNote(`✓ 已反推剩餘 ${estMonths} 期（約 ${durLabel}）${extra}`);
   };
 
   const handleSave = async () => {
@@ -944,27 +993,79 @@ export const LoansSection: React.FC<LoansSectionProps> = ({
                 <TextInput
                   style={styles.textInput}
                   value={annualRateText}
-                  onChangeText={(t) =>
-                    setAnnualRateText(t.replace(/[^0-9.]/g, ''))
-                  }
+                  onChangeText={(t) => {
+                    setAnnualRateText(t.replace(/[^0-9.]/g, ''));
+                    setMonthsCalcNote(null);
+                  }}
                   placeholder="2.18"
                   placeholderTextColor={Colors.inkMuted}
                   keyboardType="decimal-pad"
                 />
               </View>
               <View style={[styles.fieldBlock, { flex: 1 }]}>
-                <Text style={styles.fieldLabel}>剩餘期數 (月)</Text>
+                <View style={styles.labelWithAction}>
+                  <Text style={styles.fieldLabel}>剩餘期數 (月)</Text>
+                  <Pressable onPress={handleAutoCalcMonths} hitSlop={8}>
+                    <Text style={styles.calcLink}>由月繳反推</Text>
+                  </Pressable>
+                </View>
                 <TextInput
                   style={styles.textInput}
                   value={remainingMonthsText}
-                  onChangeText={(t) =>
-                    setRemainingMonthsText(t.replace(/[^0-9]/g, ''))
-                  }
+                  onChangeText={(t) => {
+                    setRemainingMonthsText(t.replace(/[^0-9]/g, ''));
+                    setMonthsCalcNote(null);
+                  }}
                   placeholder="240"
                   placeholderTextColor={Colors.inkMuted}
                   keyboardType="number-pad"
                 />
               </View>
+            </View>
+
+            {/* User-selectable quick term chips */}
+            <View style={styles.fieldBlock}>
+              <Text style={styles.quickTermLabel}>
+                快捷年限選取（或手動輸入期數／點上方「由月繳反推」）
+              </Text>
+              <View style={styles.remindChipsRow}>
+                {[
+                  { label: '3年(36)', months: 36 },
+                  { label: '5年(60)', months: 60 },
+                  { label: '7年(84)', months: 84 },
+                  { label: '10年(120)', months: 120 },
+                  { label: '20年(240)', months: 240 },
+                  { label: '30年(360)', months: 360 },
+                ].map((opt) => {
+                  const active = String(opt.months) === remainingMonthsText;
+                  return (
+                    <Pressable
+                      key={opt.label}
+                      style={[
+                        styles.remindChip,
+                        active && styles.remindChipActive,
+                      ]}
+                      onPress={() => {
+                        Haptics.selectionAsync();
+                        setRemainingMonthsText(String(opt.months));
+                        setMonthsCalcNote(null);
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.remindChipText,
+                          active && styles.remindChipTextActive,
+                        ]}
+                      >
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              {monthsCalcNote ? (
+                <Text style={styles.monthsCalcNoteText}>{monthsCalcNote}</Text>
+              ) : null}
             </View>
 
             {/* Grace Period (寬限期只還利息) */}
@@ -1718,5 +1819,21 @@ const styles = StyleSheet.create({
     color: Colors.inkSecondary,
     marginTop: 2,
     fontVariant: ['tabular-nums'],
+  },
+  quickTermLabel: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: Colors.inkMuted,
+    marginBottom: 6,
+  },
+  monthsCalcNoteText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.primaryDark,
+    marginTop: 2,
+    backgroundColor: Colors.primaryLight,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 9,
   },
 });
