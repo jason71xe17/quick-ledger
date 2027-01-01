@@ -36,7 +36,7 @@ interface ImportTabProps {
 }
 
 const SIRI_SHORTCUT_ICLOUD_URL =
-  'https://www.icloud.com/shortcuts/83cb0277057f4566a7792c7de15ae09e';
+  'https://www.icloud.com/shortcuts/479440b99cc74c18a227df62348a0f48';
 
 const SAMPLE_APPLE_PAY_EVENTS = [
   { merchant: '星巴克 STARBUCKS', amount: 145 },
@@ -426,7 +426,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({
                 </Pressable>
               </View>
               <Text style={styles.siriFootnote}>
-                小提醒：安裝時會跳出提問框，直接「貼上」剛複製的網址即可。若名稱顯示為「秒記 (for Deployment)」，改名為「秒記」就能直接喊「嘿 Siri，秒記」！
+                小提醒：安裝時會自動跳出提問框，直接「貼上」剛複製的網址按完成，就能立刻喊「嘿 Siri，秒記」開始語音記帳！
               </Text>
             </View>
 
