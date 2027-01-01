@@ -24,6 +24,7 @@ import {
 
 interface CloudAccountCardProps {
   onDataRestored: () => void;
+  defaultExpanded?: boolean;
 }
 
 function formatCloudTime(iso: string | null): string {
@@ -38,6 +39,7 @@ function formatCloudTime(iso: string | null): string {
 
 export const CloudAccountCard: React.FC<CloudAccountCardProps> = ({
   onDataRestored,
+  defaultExpanded = false,
 }) => {
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [cloudMeta, setCloudMeta] = useState<CloudLedgerMeta | null>(null);
@@ -47,7 +49,7 @@ export const CloudAccountCard: React.FC<CloudAccountCardProps> = ({
   const [emailInput, setEmailInput] = useState('');
   const [otpInput, setOtpInput] = useState('');
   const [otpSent, setOtpSent] = useState(false);
-  const [expandedLogin, setExpandedLogin] = useState(false);
+  const [expandedLogin, setExpandedLogin] = useState(defaultExpanded);
 
   const refreshCloudMeta = useCallback(async () => {
     try {

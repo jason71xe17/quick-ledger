@@ -3,6 +3,7 @@ import {
   Alert,
   Keyboard,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -27,8 +28,10 @@ import {
   getTodayTotal,
   seedDemoData,
 } from '../db/database';
+import { supabase } from '../lib/supabase';
 import { Colors, Shadows, formatCurrency } from '../theme';
 import { Transaction, TransactionType } from '../types';
+import { CloudAccountCard } from './CloudAccountCard';
 import {
   addDaysToToday,
   formatDateGroupLabel,
@@ -63,6 +66,24 @@ export const QuickAddTab: React.FC<QuickAddTabProps> = ({
   const [monthIncome, setMonthIncome] = useState(0);
   const [todayTotal, setTodayTotal] = useState(0);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [cloudModalVisible, setCloudModalVisible] = useState(false);
+  const [cloudUserEmail, setCloudUserEmail] = useState<string | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    supabase.auth.getSession().then(({ data }) => {
+      if (mounted) setCloudUserEmail(data.session?.user?.email ?? null);
+    });
+    const { data: listener } = supabase.auth.onAuthStateChange(
+      (_event, session) => {
+        setCloudUserEmail(session?.user?.email ?? null);
+      }
+    );
+    return () => {
+      mounted = false;
+      listener.subscription.unsubscribe();
+    };
+  }, []);
 
   const loadData = useCallback(async () => {
     const currentYM = getYearMonthString();
@@ -254,10 +275,26 @@ export const QuickAddTab: React.FC<QuickAddTabProps> = ({
               <Text style={styles.heroLabel}>本月總支出</Text>
               <Text style={styles.heroAmount}>{formatCurrency(monthExpense)}</Text>
             </View>
-            <View style={styles.heroBadge}>
-              <Ionicons name="flash" size={14} color="#5EEAD4" />
-              <Text style={styles.heroBadgeText}>秒記</Text>
-            </View>
+            <Pressable
+              style={({ pressed }) => [
+                styles.heroBadge,
+                cloudUserEmail && styles.heroBadgeConnected,
+                pressed && { opacity: 0.8 },
+              ]}
+              onPress={() => {
+                Haptics.selectionAsync();
+                setCloudModalVisible(true);
+              }}
+            >
+              {cloudUserEmail ? (
+                <View style={styles.heroOnlineDot} />
+              ) : (
+                <Ionicons name="cloud-outline" size={14} color="#5EEAD4" />
+              )}
+              <Text style={styles.heroBadgeText}>
+                {cloudUserEmail ? '雲端已連線' : '登入同步'}
+              </Text>
+            </Pressable>
           </View>
 
           <View style={styles.heroDivider} />
@@ -711,6 +748,39 @@ export const QuickAddTab: React.FC<QuickAddTabProps> = ({
           ))
         )}
       </ScrollView>
+
+      {/* Cloud Login & Sync Modal */}
+      <Modal
+        visible={cloudModalVisible}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setCloudModalVisible(false)}
+      >
+        <View style={styles.cloudModalWrap}>
+          <View style={styles.cloudModalHeader}>
+            <Text style={styles.cloudModalTitle}>雲端帳號與同步</Text>
+            <Pressable
+              onPress={() => setCloudModalVisible(false)}
+              hitSlop={12}
+            >
+              <Text style={styles.cloudModalClose}>完成</Text>
+            </Pressable>
+          </View>
+          <ScrollView
+            style={styles.cloudModalScroll}
+            contentContainerStyle={styles.cloudModalContent}
+            keyboardShouldPersistTaps="handled"
+          >
+            <CloudAccountCard
+              defaultExpanded
+              onDataRestored={() => {
+                onDataChanged();
+                setCloudModalVisible(false);
+              }}
+            />
+          </ScrollView>
+        </View>
+      </Modal>
     </KeyboardAvoidingView>
   );
 };
@@ -808,16 +878,57 @@ const styles = StyleSheet.create({
   heroBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 5,
     backgroundColor: Colors.cardDarkSecondary,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    borderWidth: 1,
+    borderColor: '#334155',
+    paddingHorizontal: 11,
+    paddingVertical: 6,
     borderRadius: 999,
+  },
+  heroBadgeConnected: {
+    borderColor: '#0D9488',
+  },
+  heroOnlineDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: '#34D399',
   },
   heroBadgeText: {
     color: '#5EEAD4',
     fontSize: 12,
     fontWeight: '700',
+  },
+  cloudModalWrap: {
+    flex: 1,
+    backgroundColor: Colors.background,
+  },
+  cloudModalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    backgroundColor: Colors.surface,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Colors.border,
+  },
+  cloudModalTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: Colors.ink,
+  },
+  cloudModalClose: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: Colors.primary,
+  },
+  cloudModalScroll: {
+    flex: 1,
+  },
+  cloudModalContent: {
+    padding: 16,
   },
   heroDivider: {
     height: 1,
