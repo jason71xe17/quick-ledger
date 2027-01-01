@@ -168,6 +168,22 @@ export const LOAN_TYPE_MAP = Object.fromEntries(
   LOAN_TYPES.map((t) => [t.key, t])
 );
 
+export const FIXED_INCOME_TYPES: Array<{
+  key: 'rent_house' | 'rent_parking' | 'rent_shop' | 'other_fixed';
+  label: string;
+  icon: string;
+  color: string;
+}> = [
+  { key: 'rent_house', label: '房租收入', icon: 'home-outline', color: '#0F766E' },
+  { key: 'rent_parking', label: '車位出租', icon: 'car-outline', color: '#2563EB' },
+  { key: 'rent_shop', label: '店面／空間', icon: 'storefront-outline', color: '#7C3AED' },
+  { key: 'other_fixed', label: '其他固定收入', icon: 'cash-outline', color: '#059669' },
+];
+
+export const FIXED_INCOME_TYPE_MAP = Object.fromEntries(
+  FIXED_INCOME_TYPES.map((t) => [t.key, t])
+);
+
 export const STOCK_PRESETS: Array<{
   symbol: string;
   name: string;

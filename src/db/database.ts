@@ -7,6 +7,10 @@ import {
   DcaPlan,
   DcaStatus,
   DividendFrequency,
+  FixedIncome,
+  FixedIncomeCycle,
+  FixedIncomeStatus,
+  FixedIncomeType,
   Loan,
   LoanStatus,
   LoanType,
@@ -126,6 +130,25 @@ export async function initDatabase(): Promise<void> {
       is_active INTEGER NOT NULL DEFAULT 1,
       status TEXT NOT NULL DEFAULT 'active',
       ended_at TEXT DEFAULT '',
+      note TEXT DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS fixed_incomes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      income_type TEXT NOT NULL DEFAULT 'rent_house',
+      amount REAL NOT NULL,
+      cycle TEXT NOT NULL DEFAULT 'monthly',
+      pay_day INTEGER NOT NULL DEFAULT 5,
+      start_date TEXT NOT NULL,
+      end_date TEXT DEFAULT '',
+      deposit REAL NOT NULL DEFAULT 0,
+      received_count INTEGER NOT NULL DEFAULT 0,
+      total_received REAL NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      status TEXT NOT NULL DEFAULT 'active',
+      ended_at TEXT DEFAULT '',
+      settlement_note TEXT DEFAULT '',
       note TEXT DEFAULT ''
     );
 
@@ -1117,6 +1140,229 @@ export async function getMonthlyDcaTotal(): Promise<number> {
 }
 
 // ==========================================
+// Fixed Incomes (固定收入：房租 / 車位 / 合約結算)
+// ==========================================
+
+export function fixedIncomeMonthlyEquivalent(
+  amount: number,
+  cycle: FixedIncomeCycle
+): number {
+  switch (cycle) {
+    case 'quarterly':
+      return amount / 3;
+    case 'semiannual':
+      return amount / 6;
+    case 'yearly':
+      return amount / 12;
+    case 'monthly':
+    default:
+      return amount;
+  }
+}
+
+export async function getAllFixedIncomes(): Promise<FixedIncome[]> {
+  const db = await getDatabase();
+  return db.getAllAsync<FixedIncome>(
+    `SELECT id, name, income_type, amount, cycle, pay_day,
+            start_date, COALESCE(end_date, '') AS end_date,
+            COALESCE(deposit, 0) AS deposit,
+            COALESCE(received_count, 0) AS received_count,
+            COALESCE(total_received, 0) AS total_received,
+            is_active,
+            COALESCE(status, CASE WHEN is_active = 1 THEN 'active' ELSE 'paused' END) AS status,
+            COALESCE(ended_at, '') AS ended_at,
+            COALESCE(settlement_note, '') AS settlement_note,
+            COALESCE(note, '') AS note
+     FROM fixed_incomes
+     ORDER BY is_active DESC, pay_day ASC, id DESC`
+  );
+}
+
+export async function addFixedIncome(input: {
+  name: string;
+  income_type: FixedIncomeType;
+  amount: number;
+  cycle: FixedIncomeCycle;
+  pay_day: number;
+  start_date: string;
+  end_date?: string;
+  deposit?: number;
+  received_count?: number;
+  total_received?: number;
+  note?: string;
+}): Promise<number> {
+  const db = await getDatabase();
+  const result = await db.runAsync(
+    `INSERT INTO fixed_incomes (
+       name, income_type, amount, cycle, pay_day,
+       start_date, end_date, deposit, received_count, total_received,
+       is_active, status, ended_at, settlement_note, note
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'active', '', '', ?)`,
+    input.name.trim(),
+    input.income_type,
+    Math.round(input.amount),
+    input.cycle,
+    Math.min(31, Math.max(1, Math.round(input.pay_day || 5))),
+    input.start_date || getLocalDateString(),
+    (input.end_date ?? '').trim(),
+    Math.max(0, Math.round(input.deposit ?? 0)),
+    Math.max(0, Math.round(input.received_count ?? 0)),
+    Math.max(0, Math.round(input.total_received ?? 0)),
+    (input.note ?? '').trim()
+  );
+  return result.lastInsertRowId;
+}
+
+export async function updateFixedIncome(
+  id: number,
+  input: {
+    name: string;
+    income_type: FixedIncomeType;
+    amount: number;
+    cycle: FixedIncomeCycle;
+    pay_day: number;
+    start_date: string;
+    end_date: string;
+    deposit: number;
+    received_count: number;
+    total_received: number;
+    note: string;
+  }
+): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(
+    `UPDATE fixed_incomes
+     SET name = ?, income_type = ?, amount = ?, cycle = ?, pay_day = ?,
+         start_date = ?, end_date = ?, deposit = ?,
+         received_count = ?, total_received = ?, note = ?
+     WHERE id = ?`,
+    input.name.trim(),
+    input.income_type,
+    Math.round(input.amount),
+    input.cycle,
+    Math.min(31, Math.max(1, Math.round(input.pay_day || 5))),
+    input.start_date || getLocalDateString(),
+    input.end_date.trim(),
+    Math.max(0, Math.round(input.deposit)),
+    Math.max(0, Math.round(input.received_count)),
+    Math.max(0, Math.round(input.total_received)),
+    input.note.trim(),
+    id
+  );
+}
+
+export async function toggleFixedIncomeActive(
+  id: number,
+  isActive: boolean
+): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(
+    `UPDATE fixed_incomes SET is_active = ?, status = ? WHERE id = ?`,
+    isActive ? 1 : 0,
+    isActive ? 'active' : 'paused',
+    id
+  );
+}
+
+export async function deleteFixedIncome(id: number): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(`DELETE FROM fixed_incomes WHERE id = ?`, id);
+}
+
+export async function logFixedIncomeReceipt(item: FixedIncome): Promise<void> {
+  const db = await getDatabase();
+  const amt = Math.round(item.amount);
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(
+      `INSERT INTO transactions (amount, type, category, note, created_at, source)
+       VALUES (?, 'income', 'inc_other', ?, ?, 'fixed_income')`,
+      amt,
+      `${item.name}（收租／固定入帳）`,
+      getLocalISOTimestamp()
+    );
+    await db.runAsync(
+      `UPDATE fixed_incomes
+       SET received_count = received_count + 1,
+           total_received = total_received + ?
+       WHERE id = ?`,
+      amt,
+      item.id
+    );
+  });
+}
+
+export async function renewFixedIncome(
+  id: number,
+  nextEndDate: string,
+  nextAmount: number
+): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(
+    `UPDATE fixed_incomes
+     SET end_date = ?, amount = ?, is_active = 1, status = 'active', ended_at = ''
+     WHERE id = ?`,
+    nextEndDate.trim(),
+    Math.round(nextAmount),
+    id
+  );
+}
+
+export async function settleFixedIncome(
+  item: FixedIncome,
+  options: {
+    status: 'ended' | 'terminated_early';
+    endedAt: string;
+    penaltyAmount: number;
+    proratedAmount: number;
+    utilityDeduction: number;
+    refundDeposit: number;
+    logSettlementIncome: boolean;
+    settlementNote: string;
+  }
+): Promise<void> {
+  const db = await getDatabase();
+  const extraIncome = Math.max(
+    0,
+    Math.round(options.penaltyAmount + options.proratedAmount)
+  );
+  await db.withTransactionAsync(async () => {
+    if (options.logSettlementIncome && extraIncome > 0) {
+      await db.runAsync(
+        `INSERT INTO transactions (amount, type, category, note, created_at, source)
+         VALUES (?, 'income', 'inc_other', ?, ?, 'fixed_income')`,
+        extraIncome,
+        `${item.name}（${options.status === 'terminated_early' ? '提早解約結算' : '租約到期尾款'}）`,
+        getLocalISOTimestamp()
+      );
+    }
+    await db.runAsync(
+      `UPDATE fixed_incomes
+       SET is_active = 0,
+           status = ?,
+           ended_at = ?,
+           total_received = total_received + ?,
+           settlement_note = ?
+       WHERE id = ?`,
+      options.status,
+      options.endedAt || getLocalDateString(),
+      extraIncome,
+      options.settlementNote.trim(),
+      item.id
+    );
+  });
+}
+
+export async function getMonthlyFixedIncomeTotal(): Promise<number> {
+  const items = await getAllFixedIncomes();
+  return items
+    .filter((item) => item.is_active === 1 && item.status === 'active')
+    .reduce(
+      (acc, item) => acc + fixedIncomeMonthlyEquivalent(item.amount, item.cycle),
+      0
+    );
+}
+
+// ==========================================
 // Settings (預算設定)
 // ==========================================
 
@@ -1206,6 +1452,7 @@ export async function clearAllData(): Promise<void> {
     DELETE FROM loans;
     DELETE FROM stock_dividends;
     DELETE FROM dca_plans;
+    DELETE FROM fixed_incomes;
   `);
 }
 
@@ -1279,14 +1526,38 @@ export interface QuickLedgerBackupPayload {
       ended_at?: string;
       note: string;
     }>;
+    fixed_incomes?: Array<{
+      name: string;
+      income_type: string;
+      amount: number;
+      cycle: string;
+      pay_day: number;
+      start_date: string;
+      end_date: string;
+      deposit: number;
+      received_count: number;
+      total_received: number;
+      is_active: number;
+      status?: string;
+      ended_at?: string;
+      settlement_note?: string;
+      note: string;
+    }>;
     settings: Array<{ key: string; value: string }>;
   };
 }
 
 export async function exportFullBackupPayload(): Promise<QuickLedgerBackupPayload> {
   const db = await getDatabase();
-  const [transactions, subscriptions, loans, stock_dividends, dca_plans, settings] =
-    await Promise.all([
+  const [
+    transactions,
+    subscriptions,
+    loans,
+    stock_dividends,
+    dca_plans,
+    fixed_incomes,
+    settings,
+  ] = await Promise.all([
       db.getAllAsync<{
         amount: number;
         type: string;
@@ -1379,6 +1650,35 @@ export async function exportFullBackupPayload(): Promise<QuickLedgerBackupPayloa
                 note
          FROM dca_plans ORDER BY id ASC`
       ),
+      db.getAllAsync<{
+        name: string;
+        income_type: string;
+        amount: number;
+        cycle: string;
+        pay_day: number;
+        start_date: string;
+        end_date: string;
+        deposit: number;
+        received_count: number;
+        total_received: number;
+        is_active: number;
+        status: string;
+        ended_at: string;
+        settlement_note: string;
+        note: string;
+      }>(
+        `SELECT name, income_type, amount, cycle, pay_day, start_date,
+                COALESCE(end_date, '') AS end_date,
+                COALESCE(deposit, 0) AS deposit,
+                COALESCE(received_count, 0) AS received_count,
+                COALESCE(total_received, 0) AS total_received,
+                is_active,
+                COALESCE(status, CASE WHEN is_active = 1 THEN 'active' ELSE 'paused' END) AS status,
+                COALESCE(ended_at, '') AS ended_at,
+                COALESCE(settlement_note, '') AS settlement_note,
+                COALESCE(note, '') AS note
+         FROM fixed_incomes ORDER BY id ASC`
+      ),
       db.getAllAsync<{ key: string; value: string }>(
         `SELECT key, value FROM settings`
       ),
@@ -1394,6 +1694,7 @@ export async function exportFullBackupPayload(): Promise<QuickLedgerBackupPayloa
       loans,
       stock_dividends,
       dca_plans,
+      fixed_incomes,
       settings,
     },
   };
@@ -1408,8 +1709,15 @@ export async function restoreFullBackupPayload(
   dividends: number;
 }> {
   const db = await getDatabase();
-  const { transactions, subscriptions, loans, stock_dividends, dca_plans, settings } =
-    payload.data;
+  const {
+    transactions,
+    subscriptions,
+    loans,
+    stock_dividends,
+    dca_plans,
+    fixed_incomes,
+    settings,
+  } = payload.data;
 
   await db.withTransactionAsync(async () => {
     await db.execAsync(`
@@ -1418,6 +1726,7 @@ export async function restoreFullBackupPayload(
       DELETE FROM loans;
       DELETE FROM stock_dividends;
       DELETE FROM dca_plans;
+      DELETE FROM fixed_incomes;
     `);
 
     for (const tx of transactions) {
@@ -1512,6 +1821,31 @@ export async function restoreFullBackupPayload(
         plan.status || ((plan.is_active ?? 1) === 1 ? 'active' : 'paused'),
         plan.ended_at || '',
         plan.note || ''
+      );
+    }
+
+    for (const fi of fixed_incomes ?? []) {
+      await db.runAsync(
+        `INSERT INTO fixed_incomes (
+           name, income_type, amount, cycle, pay_day, start_date, end_date,
+           deposit, received_count, total_received, is_active, status,
+           ended_at, settlement_note, note
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        fi.name,
+        fi.income_type || 'rent_house',
+        fi.amount,
+        fi.cycle || 'monthly',
+        fi.pay_day ?? 5,
+        fi.start_date || getLocalDateString(),
+        fi.end_date || '',
+        fi.deposit ?? 0,
+        fi.received_count ?? 0,
+        fi.total_received ?? 0,
+        fi.is_active ?? 1,
+        fi.status || ((fi.is_active ?? 1) === 1 ? 'active' : 'paused'),
+        fi.ended_at || '',
+        fi.settlement_note || '',
+        fi.note || ''
       );
     }
 

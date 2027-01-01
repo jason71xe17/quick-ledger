@@ -14,6 +14,20 @@ export type LoanStatus = 'active' | 'paused' | 'paid_off' | 'refinanced';
 
 export type DcaStatus = 'active' | 'paused' | 'stopped';
 
+export type FixedIncomeType =
+  | 'rent_house'
+  | 'rent_parking'
+  | 'rent_shop'
+  | 'other_fixed';
+
+export type FixedIncomeCycle = 'monthly' | 'quarterly' | 'semiannual' | 'yearly';
+
+export type FixedIncomeStatus =
+  | 'active'
+  | 'paused'
+  | 'ended'
+  | 'terminated_early';
+
 export type DividendFrequency = 'monthly' | 'quarterly' | 'semiannual' | 'yearly';
 
 export type TransactionType = 'expense' | 'income';
@@ -132,5 +146,24 @@ export interface DcaPlan {
   is_active: number; // 1 = 啟用, 0 = 暫停/終止
   status: DcaStatus;
   ended_at: string;
+  note: string;
+}
+
+export interface FixedIncome {
+  id: number;
+  name: string;
+  income_type: FixedIncomeType;
+  amount: number; // 每期收入金額
+  cycle: FixedIncomeCycle; // 月收/季收/半年收/年收
+  pay_day: number; // 每月收款日 1~31
+  start_date: string; // YYYY-MM-DD 起租/起始日
+  end_date: string; // YYYY-MM-DD 到期日（'' = 無期限）
+  deposit: number; // 押金（不計入每月收入，結算時計算退還）
+  received_count: number; // 累計已入帳期數
+  total_received: number; // 累計實收總金額（含租金＋解約違約金/尾款）
+  is_active: number; // 1 = 啟用, 0 = 暫停/已結束
+  status: FixedIncomeStatus;
+  ended_at: string; // 實際結束或提早解約日
+  settlement_note: string; // 解約/到期結算摘要
   note: string;
 }

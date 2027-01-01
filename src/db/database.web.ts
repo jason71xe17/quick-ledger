@@ -6,6 +6,10 @@ import {
   DcaPlan,
   DcaStatus,
   DividendFrequency,
+  FixedIncome,
+  FixedIncomeCycle,
+  FixedIncomeStatus,
+  FixedIncomeType,
   Loan,
   LoanStatus,
   LoanType,
@@ -36,6 +40,7 @@ interface WebDbStore {
   loans: Loan[];
   stock_dividends: StockDividend[];
   dca_plans: DcaPlan[];
+  fixed_incomes: FixedIncome[];
   settings: Record<string, string>;
 }
 
@@ -105,6 +110,23 @@ export interface QuickLedgerBackupPayload {
       ended_at?: string;
       note: string;
     }>;
+    fixed_incomes?: Array<{
+      name: string;
+      income_type: string;
+      amount: number;
+      cycle: string;
+      pay_day: number;
+      start_date: string;
+      end_date: string;
+      deposit: number;
+      received_count: number;
+      total_received: number;
+      is_active: number;
+      status?: string;
+      ended_at?: string;
+      settlement_note?: string;
+      note: string;
+    }>;
     settings: Array<{ key: string; value: string }>;
   };
 }
@@ -117,6 +139,7 @@ function createEmptyStore(): WebDbStore {
     loans: [],
     stock_dividends: [],
     dca_plans: [],
+    fixed_incomes: [],
     settings: { monthly_budget: '20000' },
   };
 }
@@ -136,6 +159,9 @@ function readStore(): WebDbStore {
         ? parsed.stock_dividends
         : [],
       dca_plans: Array.isArray(parsed.dca_plans) ? parsed.dca_plans : [],
+      fixed_incomes: Array.isArray(parsed.fixed_incomes)
+        ? parsed.fixed_incomes
+        : [],
       settings: parsed.settings ?? { monthly_budget: '20000' },
     };
   } catch {
@@ -953,6 +979,227 @@ export async function getMonthlyDcaTotal(): Promise<number> {
 }
 
 // ==========================================
+// Fixed Incomes (固定收入：房租 / 車位 / 合約結算)
+// ==========================================
+
+export function fixedIncomeMonthlyEquivalent(
+  amount: number,
+  cycle: FixedIncomeCycle
+): number {
+  switch (cycle) {
+    case 'quarterly':
+      return amount / 3;
+    case 'semiannual':
+      return amount / 6;
+    case 'yearly':
+      return amount / 12;
+    case 'monthly':
+    default:
+      return amount;
+  }
+}
+
+export async function getAllFixedIncomes(): Promise<FixedIncome[]> {
+  const store = readStore();
+  return [...store.fixed_incomes]
+    .map((item) => ({
+      ...item,
+      end_date: item.end_date ?? '',
+      deposit: item.deposit ?? 0,
+      received_count: item.received_count ?? 0,
+      total_received: item.total_received ?? 0,
+      status: item.status ?? (item.is_active === 1 ? 'active' : 'paused'),
+      ended_at: item.ended_at ?? '',
+      settlement_note: item.settlement_note ?? '',
+      note: item.note ?? '',
+    }))
+    .sort((a, b) => {
+      if (a.is_active !== b.is_active) return b.is_active - a.is_active;
+      if (a.pay_day !== b.pay_day) return a.pay_day - b.pay_day;
+      return b.id - a.id;
+    });
+}
+
+export async function addFixedIncome(input: {
+  name: string;
+  income_type: FixedIncomeType;
+  amount: number;
+  cycle: FixedIncomeCycle;
+  pay_day: number;
+  start_date: string;
+  end_date?: string;
+  deposit?: number;
+  received_count?: number;
+  total_received?: number;
+  note?: string;
+}): Promise<number> {
+  const store = readStore();
+  const id = store.nextId++;
+  store.fixed_incomes.push({
+    id,
+    name: input.name.trim(),
+    income_type: input.income_type,
+    amount: Math.round(input.amount),
+    cycle: input.cycle,
+    pay_day: Math.min(31, Math.max(1, Math.round(input.pay_day || 5))),
+    start_date: input.start_date || getLocalDateString(),
+    end_date: (input.end_date ?? '').trim(),
+    deposit: Math.max(0, Math.round(input.deposit ?? 0)),
+    received_count: Math.max(0, Math.round(input.received_count ?? 0)),
+    total_received: Math.max(0, Math.round(input.total_received ?? 0)),
+    is_active: 1,
+    status: 'active',
+    ended_at: '',
+    settlement_note: '',
+    note: (input.note ?? '').trim(),
+  });
+  writeStore(store);
+  return id;
+}
+
+export async function updateFixedIncome(
+  id: number,
+  input: {
+    name: string;
+    income_type: FixedIncomeType;
+    amount: number;
+    cycle: FixedIncomeCycle;
+    pay_day: number;
+    start_date: string;
+    end_date: string;
+    deposit: number;
+    received_count: number;
+    total_received: number;
+    note: string;
+  }
+): Promise<void> {
+  const store = readStore();
+  const item = store.fixed_incomes.find((f) => f.id === id);
+  if (item) {
+    item.name = input.name.trim();
+    item.income_type = input.income_type;
+    item.amount = Math.round(input.amount);
+    item.cycle = input.cycle;
+    item.pay_day = Math.min(31, Math.max(1, Math.round(input.pay_day || 5)));
+    item.start_date = input.start_date || getLocalDateString();
+    item.end_date = input.end_date.trim();
+    item.deposit = Math.max(0, Math.round(input.deposit));
+    item.received_count = Math.max(0, Math.round(input.received_count));
+    item.total_received = Math.max(0, Math.round(input.total_received));
+    item.note = input.note.trim();
+    writeStore(store);
+  }
+}
+
+export async function toggleFixedIncomeActive(
+  id: number,
+  isActive: boolean
+): Promise<void> {
+  const store = readStore();
+  const item = store.fixed_incomes.find((f) => f.id === id);
+  if (item) {
+    item.is_active = isActive ? 1 : 0;
+    item.status = isActive ? 'active' : 'paused';
+    writeStore(store);
+  }
+}
+
+export async function deleteFixedIncome(id: number): Promise<void> {
+  const store = readStore();
+  store.fixed_incomes = store.fixed_incomes.filter((f) => f.id !== id);
+  writeStore(store);
+}
+
+export async function logFixedIncomeReceipt(item: FixedIncome): Promise<void> {
+  const store = readStore();
+  const amt = Math.round(item.amount);
+  store.transactions.push({
+    id: store.nextId++,
+    amount: amt,
+    type: 'income',
+    category: 'inc_other',
+    note: `${item.name}（收租／固定入帳）`,
+    created_at: getLocalISOTimestamp(),
+    external_id: null,
+    source: 'fixed_income',
+  });
+  const target = store.fixed_incomes.find((f) => f.id === item.id);
+  if (target) {
+    target.received_count = (target.received_count ?? 0) + 1;
+    target.total_received = (target.total_received ?? 0) + amt;
+  }
+  writeStore(store);
+}
+
+export async function renewFixedIncome(
+  id: number,
+  nextEndDate: string,
+  nextAmount: number
+): Promise<void> {
+  const store = readStore();
+  const item = store.fixed_incomes.find((f) => f.id === id);
+  if (item) {
+    item.end_date = nextEndDate.trim();
+    item.amount = Math.round(nextAmount);
+    item.is_active = 1;
+    item.status = 'active';
+    item.ended_at = '';
+    writeStore(store);
+  }
+}
+
+export async function settleFixedIncome(
+  item: FixedIncome,
+  options: {
+    status: 'ended' | 'terminated_early';
+    endedAt: string;
+    penaltyAmount: number;
+    proratedAmount: number;
+    utilityDeduction: number;
+    refundDeposit: number;
+    logSettlementIncome: boolean;
+    settlementNote: string;
+  }
+): Promise<void> {
+  const store = readStore();
+  const extraIncome = Math.max(
+    0,
+    Math.round(options.penaltyAmount + options.proratedAmount)
+  );
+  if (options.logSettlementIncome && extraIncome > 0) {
+    store.transactions.push({
+      id: store.nextId++,
+      amount: extraIncome,
+      type: 'income',
+      category: 'inc_other',
+      note: `${item.name}（${options.status === 'terminated_early' ? '提早解約結算' : '租約到期尾款'}）`,
+      created_at: getLocalISOTimestamp(),
+      external_id: null,
+      source: 'fixed_income',
+    });
+  }
+  const target = store.fixed_incomes.find((f) => f.id === item.id);
+  if (target) {
+    target.is_active = 0;
+    target.status = options.status;
+    target.ended_at = options.endedAt || getLocalDateString();
+    target.total_received = (target.total_received ?? 0) + extraIncome;
+    target.settlement_note = options.settlementNote.trim();
+  }
+  writeStore(store);
+}
+
+export async function getMonthlyFixedIncomeTotal(): Promise<number> {
+  const items = await getAllFixedIncomes();
+  return items
+    .filter((item) => item.is_active === 1 && item.status === 'active')
+    .reduce(
+      (acc, item) => acc + fixedIncomeMonthlyEquivalent(item.amount, item.cycle),
+      0
+    );
+}
+
+// ==========================================
 // Settings & Demo Data & Backup
 // ==========================================
 
@@ -1095,6 +1342,23 @@ export async function exportFullBackupPayload(): Promise<QuickLedgerBackupPayloa
         ended_at: p.ended_at ?? '',
         note: p.note,
       })),
+      fixed_incomes: store.fixed_incomes.map((f) => ({
+        name: f.name,
+        income_type: f.income_type,
+        amount: f.amount,
+        cycle: f.cycle,
+        pay_day: f.pay_day,
+        start_date: f.start_date,
+        end_date: f.end_date ?? '',
+        deposit: f.deposit ?? 0,
+        received_count: f.received_count ?? 0,
+        total_received: f.total_received ?? 0,
+        is_active: f.is_active,
+        status: f.status ?? (f.is_active === 1 ? 'active' : 'paused'),
+        ended_at: f.ended_at ?? '',
+        settlement_note: f.settlement_note ?? '',
+        note: f.note ?? '',
+      })),
       settings: Object.entries(store.settings).map(([key, value]) => ({
         key,
         value,
@@ -1187,6 +1451,28 @@ export async function restoreFullBackupPayload(
       status: (p.status as DcaStatus) || ((p.is_active ?? 1) === 1 ? 'active' : 'paused'),
       ended_at: p.ended_at || '',
       note: p.note || '',
+    });
+  }
+  for (const fi of payload.data.fixed_incomes ?? []) {
+    store.fixed_incomes.push({
+      id: store.nextId++,
+      name: fi.name,
+      income_type: (fi.income_type as FixedIncomeType) || 'rent_house',
+      amount: fi.amount,
+      cycle: (fi.cycle as FixedIncomeCycle) || 'monthly',
+      pay_day: fi.pay_day ?? 5,
+      start_date: fi.start_date || getLocalDateString(),
+      end_date: fi.end_date || '',
+      deposit: fi.deposit ?? 0,
+      received_count: fi.received_count ?? 0,
+      total_received: fi.total_received ?? 0,
+      is_active: fi.is_active ?? 1,
+      status:
+        (fi.status as FixedIncomeStatus) ||
+        ((fi.is_active ?? 1) === 1 ? 'active' : 'paused'),
+      ended_at: fi.ended_at || '',
+      settlement_note: fi.settlement_note || '',
+      note: fi.note || '',
     });
   }
   for (const item of payload.data.settings ?? []) {

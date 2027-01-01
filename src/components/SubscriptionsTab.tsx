@@ -29,6 +29,7 @@ import {
 import { Colors, Shadows, formatCurrency } from '../theme';
 import { BillingCycle, Subscription, SubscriptionPreset } from '../types';
 import { DcaSection } from './DcaSection';
+import { FixedIncomeSection } from './FixedIncomeSection';
 import { LoansSection } from './LoansSection';
 import {
   addDaysToToday,
@@ -47,7 +48,9 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
   dataVersion,
   onDataChanged,
 }) => {
-  const [segment, setSegment] = useState<'subs' | 'loans' | 'dca'>('subs');
+  const [segment, setSegment] = useState<'subs' | 'loans' | 'dca' | 'income'>(
+    'subs'
+  );
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [modalVisible, setModalVisible] = useState(false);
   const [editingSub, setEditingSub] = useState<Subscription | null>(null);
@@ -251,7 +254,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
-        {/* Top Segmented Control: Subscriptions vs Loans vs DCA */}
+        {/* Top Segmented Control: Subscriptions vs Loans vs DCA vs Fixed Income */}
         <View style={styles.segmentWrap}>
           <Pressable
             style={[
@@ -265,7 +268,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
           >
             <Ionicons
               name="repeat-outline"
-              size={15}
+              size={14}
               color={segment === 'subs' ? Colors.primary : Colors.inkSecondary}
             />
             <Text
@@ -273,6 +276,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
                 styles.segmentText,
                 segment === 'subs' && styles.segmentTextActive,
               ]}
+              numberOfLines={1}
             >
               訂閱
             </Text>
@@ -289,7 +293,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
           >
             <Ionicons
               name="business-outline"
-              size={15}
+              size={14}
               color={segment === 'loans' ? Colors.primary : Colors.inkSecondary}
             />
             <Text
@@ -297,6 +301,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
                 styles.segmentText,
                 segment === 'loans' && styles.segmentTextActive,
               ]}
+              numberOfLines={1}
             >
               貸款
             </Text>
@@ -313,7 +318,7 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
           >
             <Ionicons
               name="pie-chart-outline"
-              size={15}
+              size={14}
               color={segment === 'dca' ? Colors.primary : Colors.inkSecondary}
             />
             <Text
@@ -321,8 +326,34 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
                 styles.segmentText,
                 segment === 'dca' && styles.segmentTextActive,
               ]}
+              numberOfLines={1}
             >
               定期定額
+            </Text>
+          </Pressable>
+          <Pressable
+            style={[
+              styles.segmentBtn,
+              segment === 'income' && styles.segmentBtnActive,
+            ]}
+            onPress={() => {
+              Haptics.selectionAsync();
+              setSegment('income');
+            }}
+          >
+            <Ionicons
+              name="cash-outline"
+              size={14}
+              color={segment === 'income' ? Colors.primary : Colors.inkSecondary}
+            />
+            <Text
+              style={[
+                styles.segmentText,
+                segment === 'income' && styles.segmentTextActive,
+              ]}
+              numberOfLines={1}
+            >
+              固定收入
             </Text>
           </Pressable>
         </View>
@@ -334,6 +365,11 @@ export const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({
           />
         ) : segment === 'dca' ? (
           <DcaSection
+            dataVersion={dataVersion}
+            onDataChanged={onDataChanged}
+          />
+        ) : segment === 'income' ? (
+          <FixedIncomeSection
             dataVersion={dataVersion}
             onDataChanged={onDataChanged}
           />
@@ -704,8 +740,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 3,
     paddingVertical: 9,
+    paddingHorizontal: 3,
     borderRadius: 10,
   },
   segmentBtnActive: {
@@ -713,7 +750,7 @@ const styles = StyleSheet.create({
     ...Shadows.card,
   },
   segmentText: {
-    fontSize: 14,
+    fontSize: 12,
     fontWeight: '600',
     color: Colors.inkSecondary,
   },

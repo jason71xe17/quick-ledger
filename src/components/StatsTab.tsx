@@ -20,6 +20,7 @@ import {
   getMonthlyBudget,
   getMonthlyDcaTotal,
   getMonthlyDividendAverage,
+  getMonthlyFixedIncomeTotal,
   getMonthlyLoanTotal,
   getMonthlySubscriptionEquivalent,
   getTableCounts,
@@ -66,6 +67,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
   const [monthlyLoans, setMonthlyLoans] = useState(0);
   const [monthlyDca, setMonthlyDca] = useState(0);
   const [monthlyDividends, setMonthlyDividends] = useState(0);
+  const [monthlyFixedIncome, setMonthlyFixedIncome] = useState(0);
   const [categorySummary, setCategorySummary] = useState<CategorySummary[]>([]);
   const [monthTransactions, setMonthTransactions] = useState<Transaction[]>([]);
   const [expandedCategory, setExpandedCategory] = useState<string | null>(null);
@@ -101,6 +103,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
       mLoans,
       mDca,
       mDivs,
+      mFixedInc,
       catRows,
       monthTxRows,
       dailyRows,
@@ -113,6 +116,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
       getMonthlyLoanTotal(),
       getMonthlyDcaTotal(),
       getMonthlyDividendAverage(),
+      getMonthlyFixedIncomeTotal(),
       getCategorySummaryForMonth(selectedYM, 'expense'),
       getTransactionsForMonth(selectedYM),
       getDailyTotalsSince(startDay),
@@ -125,6 +129,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
     setMonthlyLoans(mLoans);
     setMonthlyDca(mDca);
     setMonthlyDividends(mDivs);
+    setMonthlyFixedIncome(mFixedInc);
     setCategorySummary(catRows);
     setMonthTransactions(monthTxRows);
     setDailyTotals(dailyRows);
@@ -515,11 +520,20 @@ export const StatsTab: React.FC<StatsTabProps> = ({
               {formatCurrency(monthlyDca * 12)}）
             </Text>
           ) : null}
+          {monthlyFixedIncome > 0 ? (
+            <Text style={[styles.insightDesc, { color: '#6EE7B7', marginTop: 3 }]}>
+              固定收入（房租／車位等）：+{formatCurrency(monthlyFixedIncome)} / 月
+            </Text>
+          ) : null}
           <Text style={[styles.insightDesc, { color: '#5EEAD4', marginTop: 3 }]}>
-            台股股息月均實領：+{formatCurrency(monthlyDividends)} / 月
+            {monthlyFixedIncome > 0
+              ? `被動總收入（固定收入＋股息月均 ${formatCurrency(monthlyDividends)}）：+${formatCurrency(monthlyFixedIncome + monthlyDividends)} / 月`
+              : `台股股息月均實領：+${formatCurrency(monthlyDividends)} / 月`}
             {monthlySubs + monthlyLoans > 0
               ? `（可抵銷 ${Math.round(
-                  (monthlyDividends / (monthlySubs + monthlyLoans)) * 100
+                  ((monthlyDividends + monthlyFixedIncome) /
+                    (monthlySubs + monthlyLoans)) *
+                    100
                 )}% 固定支出）`
               : ''}
           </Text>
