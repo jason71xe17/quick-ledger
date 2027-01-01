@@ -107,11 +107,11 @@ export const ImportTab: React.FC<ImportTabProps> = ({
     if (!webhookToken) return;
     let textToCopy = '';
     if (kind === 'apple_pay') {
-      textToCopy = `${SILENT_CAPTURE_ENDPOINT}?token=${webhookToken}&source=apple_pay&amount=`;
+      textToCopy = `${SILENT_CAPTURE_ENDPOINT}?token=${webhookToken}&source=apple_pay&format=text&amount=`;
     } else if (kind === 'email') {
-      textToCopy = `${SILENT_CAPTURE_ENDPOINT}?token=${webhookToken}&source=email&text=`;
+      textToCopy = `${SILENT_CAPTURE_ENDPOINT}?token=${webhookToken}&source=email&format=text&text=`;
     } else {
-      textToCopy = `${SILENT_CAPTURE_ENDPOINT}?token=${webhookToken}&source=voice_shortcut&text=`;
+      textToCopy = `${SILENT_CAPTURE_ENDPOINT}?token=${webhookToken}&source=siri&format=text`;
     }
     await Clipboard.setStringAsync(textToCopy);
     await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -404,8 +404,8 @@ export const ImportTab: React.FC<ImportTabProps> = ({
                 />
                 <Text style={styles.silentCopyBtnSecText}>
                   {copiedSilentKind === 'voice'
-                    ? '已複製語音/動作按鈕網址'
-                    : '複製動作按鈕／語音秒記網址'}
+                    ? '已複製 Siri／動作按鈕網址'
+                    : '複製 Siri／動作按鈕專用網址（3 步版）'}
                 </Text>
               </Pressable>
 
@@ -486,19 +486,16 @@ export const ImportTab: React.FC<ImportTabProps> = ({
                 </Text>
 
                 <Text style={[styles.silentGuideHeading, { marginTop: 10 }]}>
-                  玩法 ②：iPhone 15 Pro 動作按鈕「免開 App 一句話／語音秒記」
+                  玩法 ②：喊「嘿 Siri，秒記」或按 iPhone 15 Pro 動作按鈕（只要 3 個積木！）
                 </Text>
                 <Text style={styles.silentGuideStep}>
-                  1. 在捷徑新增一個捷徑「秒記」，加入動作 Ask for Input（輸入提示填：消費內容與金額，或用 Dictate Text 語音聽寫）。
+                  1. 在 Shortcuts 新增捷徑、改名為「秒記」，加入動作 Ask for Input（提示填：要記什麼？）。
                 </Text>
                 <Text style={styles.silentGuideStep}>
-                  2. 加入 URL Encode，把剛輸入的文字編碼。
+                  2. 加入 Get Contents of URL，貼上「Siri／動作按鈕專用網址」→ 點開箭頭把 Method 改 POST、Request Body 選 JSON → 新增欄位 Text：Key 填 text，Value 選 Provided Input。
                 </Text>
                 <Text style={styles.silentGuideStep}>
-                  3. 加入 Text 貼上「動作按鈕／語音秒記網址」＋ URL Encoded Text → 再加 Get Contents of URL。
-                </Text>
-                <Text style={styles.silentGuideStep}>
-                  4. 到 iPhone「設定 → 動作按鈕 → 捷徑」選剛剛的「秒記」。付完現金／LINE Pay 按一下側邊鍵講「牛肉麵 180」就記完了！
+                  3. 加入 Show Result（顯示 Contents of URL）→ Done！現在喊「嘿 Siri，秒記」講「牛肉麵 180」，Siri 會直接回答「已記帳，牛肉麵 180 元」！
                 </Text>
               </View>
             ) : null}
