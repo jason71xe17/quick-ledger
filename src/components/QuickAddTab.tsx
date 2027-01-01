@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Keyboard,
   KeyboardAvoidingView,
@@ -31,6 +32,7 @@ import { supabase } from '../lib/supabase';
 import { Colors, Shadows, formatCurrency } from '../theme';
 import { Transaction, TransactionType } from '../types';
 import { trackEvent } from '../utils/analytics';
+import { syncInboxTransactions } from '../utils/cloudSync';
 import { parseQuickPhrase } from '../utils/quickPhraseParser';
 import { CloudAccountCard } from './CloudAccountCard';
 import {
@@ -79,6 +81,31 @@ export const QuickAddTab: React.FC<QuickAddTabProps> = ({
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [cloudModalVisible, setCloudModalVisible] = useState(false);
   const [cloudUserEmail, setCloudUserEmail] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleManualRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    try {
+      await syncInboxTransactions().catch(() => ({ synced: 0, merged: 0 }));
+      onDataChanged();
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        if ('serviceWorker' in navigator) {
+          const reg = await navigator.serviceWorker
+            .getRegistration()
+            .catch(() => undefined);
+          await reg?.update().catch(() => {});
+        }
+        window.location.reload();
+        return;
+      }
+      await loadData();
+      showToast('已同步並重新整理完成');
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   useEffect(() => {
     if (openCloudTrigger > 0) {
@@ -520,6 +547,22 @@ export const QuickAddTab: React.FC<QuickAddTabProps> = ({
             <View style={styles.heroActionsRow}>
               <Pressable
                 style={({ pressed }) => [
+                  styles.refreshIconBtn,
+                  pressed && { opacity: 0.75 },
+                ]}
+                onPress={handleManualRefresh}
+                disabled={refreshing}
+                hitSlop={6}
+                accessibilityLabel="重新整理與同步"
+              >
+                {refreshing ? (
+                  <ActivityIndicator size="small" color="#5EEAD4" />
+                ) : (
+                  <Ionicons name="refresh" size={15} color="#CBD5E1" />
+                )}
+              </Pressable>
+              <Pressable
+                style={({ pressed }) => [
                   styles.guideIconBtn,
                   pressed && { opacity: 0.75 },
                 ]}
@@ -529,7 +572,7 @@ export const QuickAddTab: React.FC<QuickAddTabProps> = ({
                 }}
                 hitSlop={6}
               >
-                <Ionicons name="help-circle-outline" size={16} color="#CBD5E1" />
+                <Ionicons name="help-circle-outline" size={15} color="#CBD5E1" />
                 <Text style={styles.guideIconText}>導覽</Text>
               </Pressable>
               <Pressable
@@ -1786,7 +1829,17 @@ const styles = StyleSheet.create({
   heroActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
+  },
+  refreshIconBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   guideIconBtn: {
     flexDirection: 'row',
