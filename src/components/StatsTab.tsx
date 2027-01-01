@@ -41,6 +41,7 @@ import {
   getYearMonthString,
   shiftYearMonth,
 } from '../utils/date';
+import { CloudAccountCard } from './CloudAccountCard';
 import { ImportTab } from './ImportTab';
 
 interface StatsTabProps {
@@ -521,6 +522,9 @@ export const StatsTab: React.FC<StatsTabProps> = ({
           </Text>
         </View>
       </View>
+
+      {/* Optional Cloud Account & Sync (Supabase Email OTP) */}
+      <CloudAccountCard onDataRestored={onDataChanged} />
 
       {/* Advanced Import & Automation Entry */}
       <Pressable
