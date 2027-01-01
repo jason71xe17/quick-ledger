@@ -88,7 +88,8 @@ export const ImportTab: React.FC<ImportTabProps> = ({
   const [loadingToken, setLoadingToken] = useState(false);
   const [testingSilent, setTestingSilent] = useState(false);
   const [copiedSilentKind, setCopiedSilentKind] = useState<string | null>(null);
-  const [showSilentGuide, setShowSilentGuide] = useState(false);
+  const [showApplePayGuide, setShowApplePayGuide] = useState(false);
+  const [showEmailGuide, setShowEmailGuide] = useState(false);
   const [iosLang, setIosLang] = useState<'zh' | 'en'>(detectDefaultIosLang);
 
   useEffect(() => {
@@ -377,7 +378,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({
         <View style={styles.silentBadgeRow}>
           <View style={styles.silentBadge}>
             <Ionicons name="flash" size={12} color="#0F172A" />
-            <Text style={styles.silentBadgeText}>零彈窗推薦</Text>
+            <Text style={styles.silentBadgeText}>免開 App 自動記帳</Text>
           </View>
           {webhookToken ? (
             <Pressable onPress={handleRotateWebhookToken} hitSlop={8}>
@@ -386,9 +387,9 @@ export const ImportTab: React.FC<ImportTabProps> = ({
           ) : null}
         </View>
 
-        <Text style={styles.silentTitle}>背景靜默入帳（不跳 Safari！）</Text>
+        <Text style={styles.silentTitle}>3 種免開 App 自動記帳方式</Text>
         <Text style={styles.silentSubtitle}>
-          用 iPhone {iosLang === 'zh' ? '「捷徑」' : 'Shortcuts'} 在背景偷偷送出，Apple Pay 嗶卡、銀行信、甚至 iPhone 15 Pro 側邊動作按鈕語音記帳都完全不打斷畫面，下次開 App 自動匯入！
+          挑你平常最常用的付款方式設定即可！全部在背景默默記進雲端、完全不跳出網頁，下次打開「秒記」就自動同步完成。
         </Text>
 
         {/* iOS System Language Toggle (Auto-detected + 1-tap switch) */}
@@ -450,16 +451,23 @@ export const ImportTab: React.FC<ImportTabProps> = ({
           </View>
         ) : webhookToken ? (
           <>
-            {/* 5-Second One-Tap Siri Shortcut Installer */}
+            {/* Method 1: Siri Voice & Action Button */}
             <View style={styles.siriBox}>
+              <View style={styles.methodTagRow}>
+                <View style={styles.methodTagGreen}>
+                  <Text style={styles.methodTagGreenText}>方式 ①</Text>
+                </View>
+                <Text style={styles.methodTagMeta}>適合現金、補記舊帳</Text>
+              </View>
               <View style={styles.siriHeaderRow}>
                 <Ionicons name="mic" size={16} color="#5EEAD4" />
                 <Text style={styles.siriBoxTitle}>
-                  「嘿 Siri，秒記」5 秒一鍵安裝（免拉積木！）
+                  喊「嘿 Siri，秒記」語音記帳（5 秒安裝）
                 </Text>
               </View>
               <Text style={styles.siriBoxSub}>
-                只要先複製你的專屬網址，再點安裝並貼上即可直接呼叫 Siri 語音記帳（也可綁定 iPhone 15 Pro 側邊動作按鈕）。
+                免打字！直接喊「嘿 Siri，秒記」說出消費（也能說「12月10號買菜 500」補記過去），也可綁定 iPhone 15 Pro{' '}
+                {iosLang === 'zh' ? '設定 → 動作按鈕' : 'Settings → Action Button'}。
               </Text>
               <View style={styles.siriBtnStack}>
                 <Pressable
@@ -481,7 +489,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({
                   <Text style={styles.silentCopyBtnText}>
                     {copiedSilentKind === 'voice'
                       ? '已複製！請接著點下方「步驟 ② 安裝」'
-                      : '步驟 ①：複製我的專屬 Siri 網址'}
+                      : '步驟 ①：複製專屬語音網址'}
                   </Text>
                 </Pressable>
 
@@ -499,22 +507,26 @@ export const ImportTab: React.FC<ImportTabProps> = ({
                 </Pressable>
               </View>
               <Text style={styles.siriFootnote}>
-                小提醒：安裝時會自動跳出提問框，直接「貼上」剛複製的網址按完成，就能立刻喊「嘿 Siri，秒記」開始語音記帳！
+                安裝時會跳出提問框，直接「貼上」剛複製的網址按完成即可！
               </Text>
             </View>
 
-            {/* 5-Second One-Tap Bank Email / LINE Pay Credit Card Shortcut Installer */}
+            {/* Method 2: Bank Email / SMS (LINE Pay Credit Card, Online Shopping) */}
             <View style={styles.emailBox}>
+              <View style={styles.methodTagRow}>
+                <View style={styles.methodTagBlue}>
+                  <Text style={styles.methodTagBlueText}>方式 ②</Text>
+                </View>
+                <Text style={styles.methodTagMeta}>適合 LINE Pay 綁卡、網購、外送</Text>
+              </View>
               <View style={styles.siriHeaderRow}>
                 <Ionicons name="mail-unread" size={16} color="#93C5FD" />
                 <Text style={styles.siriBoxTitle}>
-                  銀行信／LINE Pay 綁卡自動記帳（5 秒一鍵安裝！）
+                  刷卡通知信自動記帳（5 秒安裝）
                 </Text>
               </View>
               <Text style={styles.siriBoxSub}>
-                {iosLang === 'zh'
-                  ? '開好信用卡免費消費 Email 通知，裝完這顆捷徑再到 捷徑 → 自動化 → 電子郵件（或 訊息）選「秒記 銀行信」，刷 LINE Pay 綁卡、Uber Eats、網購全自動入帳＋10 分鐘去重！'
-                  : '開好信用卡免費消費 Email 通知，裝完這顆捷徑再到 Shortcuts → Automation → Email（或 Message）選「秒記 銀行信」，刷 LINE Pay 綁卡、Uber Eats、網購全自動入帳＋10 分鐘去重！'}
+                只要信用卡有開免費消費 Email／簡訊通知，刷 LINE Pay 綁卡、Uber Eats、蝦皮網購就會在背景自動記帳（10 分鐘內自動去重）。
               </Text>
               <View style={styles.siriBtnStack}>
                 <Pressable
@@ -531,12 +543,12 @@ export const ImportTab: React.FC<ImportTabProps> = ({
                         : 'copy-outline'
                     }
                     size={15}
-                    color="#5EEAD4"
+                    color="#93C5FD"
                   />
                   <Text style={styles.silentCopyBtnSecText}>
                     {copiedSilentKind === 'email'
                       ? '已複製！請接著點下方「步驟 ② 安裝」'
-                      : '步驟 ①：複製我的銀行信／簡訊靜默網址'}
+                      : '步驟 ①：複製銀行信專用網址'}
                   </Text>
                 </Pressable>
 
@@ -553,12 +565,71 @@ export const ImportTab: React.FC<ImportTabProps> = ({
                   </Text>
                 </Pressable>
               </View>
+
+              <Pressable
+                style={styles.innerGuideToggle}
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  setShowEmailGuide((v) => !v);
+                }}
+              >
+                <Text style={styles.innerGuideToggleText}>
+                  步驟 ③：裝完怎麼綁定銀行信箱？（{showEmailGuide ? '收合' : '展開看 2 步'}）
+                </Text>
+                <Ionicons
+                  name={showEmailGuide ? 'chevron-up' : 'chevron-down'}
+                  size={15}
+                  color="#93C5FD"
+                />
+              </Pressable>
+
+              {showEmailGuide ? (
+                <View style={styles.innerGuideBox}>
+                  {iosLang === 'zh' ? (
+                    <>
+                      <Text style={styles.silentGuideStep}>
+                        1. 打開 iPhone「捷徑」→ 底部中間「自動化」→ 右上角「+」→ 選「電子郵件」（或「訊息」）。
+                      </Text>
+                      <Text style={styles.silentGuideStep}>
+                        2. 設好銀行寄件人或主旨關鍵字（例如「刷卡」「消費」）→ 選「立即執行」→ 下一步直接點選已裝好的「秒記 銀行信」即完成！
+                      </Text>
+                    </>
+                  ) : (
+                    <>
+                      <Text style={styles.silentGuideStep}>
+                        1. 打開 Shortcuts → 底部中間 Automation → 右上角 + → 選 Email（或 Message）。
+                      </Text>
+                      <Text style={styles.silentGuideStep}>
+                        2. 設定銀行寄件人或主旨關鍵字 → 選 Run Immediately → Next → 直接點選已裝好的「秒記 銀行信」即完成！
+                      </Text>
+                    </>
+                  )}
+                </View>
+              ) : null}
             </View>
 
-            <View style={styles.silentBtnGrid}>
+            {/* Method 3: Apple Pay NFC Tap (Own Dedicated Card!) */}
+            <View style={styles.applePayBox}>
+              <View style={styles.methodTagRow}>
+                <View style={styles.methodTagAmber}>
+                  <Text style={styles.methodTagAmberText}>方式 ③</Text>
+                </View>
+                <Text style={styles.methodTagMeta}>適合超商、全聯、餐廳感應嗶手機</Text>
+              </View>
+              <View style={styles.siriHeaderRow}>
+                <Ionicons name="card" size={16} color="#FCD34D" />
+                <Text style={styles.siriBoxTitle}>
+                  Apple Pay 感應嗶卡自動記帳
+                </Text>
+              </View>
+              <Text style={styles.siriBoxSub}>
+                感應刷 Apple Pay 的瞬間，手機直接在背景記下金額與店家（完全不會跳出網頁打斷你）。因 Apple 限制需在手機「
+                {iosLang === 'zh' ? '自動化' : 'Automation'}」內貼入網址設定一次：
+              </Text>
+
               <Pressable
                 style={({ pressed }) => [
-                  styles.silentCopyBtnSecondary,
+                  styles.applePayCopyBtn,
                   pressed && { opacity: 0.85 },
                 ]}
                 onPress={() => handleCopySilentUrl('apple_pay')}
@@ -567,17 +638,89 @@ export const ImportTab: React.FC<ImportTabProps> = ({
                   name={
                     copiedSilentKind === 'apple_pay'
                       ? 'checkmark-circle'
-                      : 'card-outline'
+                      : 'copy-outline'
                   }
                   size={15}
-                  color="#5EEAD4"
+                  color="#0F172A"
                 />
-                <Text style={styles.silentCopyBtnSecText}>
+                <Text style={styles.applePayCopyBtnText}>
                   {copiedSilentKind === 'apple_pay'
-                    ? '已複製 Apple Pay 靜默網址'
-                    : '複製 Apple Pay 零彈窗靜默網址（1 積木版）'}
+                    ? '已複製！請展開下方步驟貼上'
+                    : '步驟 ①：複製 Apple Pay 專用網址'}
                 </Text>
               </Pressable>
+
+              <Pressable
+                style={styles.innerGuideToggle}
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  setShowApplePayGuide((v) => !v);
+                }}
+              >
+                <Text style={[styles.innerGuideToggleText, { color: '#FDE68A' }]}>
+                  步驟 ②：看 30 秒設定步驟（{showApplePayGuide ? '收合' : '展開'}）
+                </Text>
+                <Ionicons
+                  name={showApplePayGuide ? 'chevron-up' : 'chevron-down'}
+                  size={15}
+                  color="#FDE68A"
+                />
+              </Pressable>
+
+              {showApplePayGuide ? (
+                <View style={styles.innerGuideBox}>
+                  {iosLang === 'zh' ? (
+                    <>
+                      <Text style={styles.silentGuideStep}>
+                        1. 打開 iPhone「捷徑」→ 底部中間「自動化」→ 右上角「+」→ 搜尋選「錢包」（舊版 iOS 叫「交易」）。
+                      </Text>
+                      <Text style={styles.silentGuideStep}>
+                        2. 勾選要記帳的信用卡 → 選「立即執行」→「下一步」→「新增空白自動化操作」。
+                      </Text>
+                      <Text style={styles.silentGuideStep}>
+                        3. 搜尋加入「取得 URL 內容」，貼上剛複製的網址 → 點開箭頭把「方法」改 POST、「要求內文」維持 JSON → 新增 2 欄：
+                      </Text>
+                      <Text style={styles.silentGuideSubStep}>
+                        • 左邊填 amount ／ 右邊選 捷徑輸入 → 金額
+                      </Text>
+                      <Text style={styles.silentGuideSubStep}>
+                        • 左邊填 merchant ／ 右邊選 捷徑輸入 → 商家
+                      </Text>
+                      <Text style={styles.silentGuideStep}>
+                        4. 點右上角完成即可！以後嗶卡會在背景靜靜記好帳。
+                      </Text>
+                    </>
+                  ) : (
+                    <>
+                      <Text style={styles.silentGuideStep}>
+                        1. 打開 Shortcuts → 底部中間 Automation → 右上角 + → 搜尋選 Wallet（舊版叫 Transaction）。
+                      </Text>
+                      <Text style={styles.silentGuideStep}>
+                        2. 勾選信用卡 → 選 Run Immediately → Next → Create New Shortcut。
+                      </Text>
+                      <Text style={styles.silentGuideStep}>
+                        3. 加入 Get Contents of URL，貼上剛複製的網址 → 點開箭頭把 Method 改 POST、Request Body 維持 JSON → 新增 2 欄：
+                      </Text>
+                      <Text style={styles.silentGuideSubStep}>
+                        • Key 填 amount ／ Value 選 Shortcut Input → Amount
+                      </Text>
+                      <Text style={styles.silentGuideSubStep}>
+                        • Key 填 merchant ／ Value 選 Shortcut Input → Merchant
+                      </Text>
+                      <Text style={styles.silentGuideStep}>
+                        4. 點右上角 ✓ 完成！以後嗶卡會在背景自動記好帳。
+                      </Text>
+                    </>
+                  )}
+                </View>
+              ) : null}
+            </View>
+
+            {/* Quick Live Connectivity Test */}
+            <View style={styles.testDividerRow}>
+              <View style={styles.testDividerLine} />
+              <Text style={styles.testDividerText}>連線測試</Text>
+              <View style={styles.testDividerLine} />
             </View>
 
             <Pressable
@@ -593,99 +736,13 @@ export const ImportTab: React.FC<ImportTabProps> = ({
                 <ActivityIndicator size="small" color="#F8FAFC" />
               ) : (
                 <>
-                  <Ionicons name="flask-outline" size={15} color="#F8FAFC" />
+                  <Ionicons name="flask-outline" size={15} color="#CBD5E1" />
                   <Text style={styles.silentTestBtnText}>
-                    立即測試背景靜默入帳（牛肉麵 NT$180）
+                    試跑一次雲端自動同步（測試：牛肉麵 NT$180）
                   </Text>
                 </>
               )}
             </Pressable>
-
-            <Pressable
-              style={styles.silentGuideToggle}
-              onPress={() => setShowSilentGuide((v) => !v)}
-            >
-              <Text style={styles.silentGuideToggleText}>
-                {showSilentGuide
-                  ? '收合設定教學（Apple Pay & 動作按鈕）'
-                  : '看 30 秒設定教學：不跳 Safari & iPhone 15 Pro 動作按鈕'}
-              </Text>
-              <Ionicons
-                name={showSilentGuide ? 'chevron-up' : 'chevron-down'}
-                size={16}
-                color="#94A3B8"
-              />
-            </Pressable>
-
-            {showSilentGuide ? (
-              <View style={styles.silentGuideBox}>
-                {iosLang === 'zh' ? (
-                  <>
-                    <Text style={styles.silentGuideHeading}>
-                      玩法 ①：Apple Pay 嗶卡「零彈窗」背景記帳（只要 1 個積木！）
-                    </Text>
-                    <Text style={styles.silentGuideStep}>
-                      1. 打開 iPhone「捷徑」→ 底部中間「自動化」→ 右上角「+」→ 搜尋選「錢包」（舊版 iOS 叫「交易」）。
-                    </Text>
-                    <Text style={styles.silentGuideStep}>
-                      2. 勾選要追蹤的信用卡 → 選「立即執行」→「下一步」→「新增空白自動化操作」。
-                    </Text>
-                    <Text style={styles.silentGuideStep}>
-                      3. 只加 1 個動作「取得 URL 內容」，貼上上方「Apple Pay 零彈窗靜默網址」→ 點開箭頭把「方法」改 POST、「要求內文」維持 JSON → 新增 2 欄：左邊填 amount（右邊選 捷徑輸入 → 金額）、左邊填 merchant（右邊選 捷徑輸入 → 商家）→ 按完成！
-                    </Text>
-
-                    <Text style={[styles.silentGuideHeading, { marginTop: 10 }]}>
-                      玩法 ②：綁定銀行消費 Email／簡訊（涵蓋 LINE Pay 綁信用卡！）
-                    </Text>
-                    <Text style={styles.silentGuideStep}>
-                      1. 先點上方「一鍵安裝『秒記 銀行信』捷徑」並貼上你的銀行信靜默網址。
-                    </Text>
-                    <Text style={styles.silentGuideStep}>
-                      2. 到 捷徑 →「自動化」→「+」→ 選「電子郵件」（或「訊息」），設定寄件銀行關鍵字 → 選「立即執行」→ 直接點選「秒記 銀行信」即完成！
-                    </Text>
-
-                    <Text style={[styles.silentGuideHeading, { marginTop: 10 }]}>
-                      玩法 ③：iPhone 15 Pro 側邊動作按鈕秒記
-                    </Text>
-                    <Text style={styles.silentGuideStep}>
-                      裝完「秒記」Siri 捷徑後，到 iPhone「設定 → 動作按鈕 → 捷徑」選擇「秒記」，付完現金長按側邊鍵就能 2 秒記完！
-                    </Text>
-                  </>
-                ) : (
-                  <>
-                    <Text style={styles.silentGuideHeading}>
-                      玩法 ①：Apple Pay 嗶卡「零彈窗」背景記帳（只要 1 個積木！）
-                    </Text>
-                    <Text style={styles.silentGuideStep}>
-                      1. 打開 Shortcuts → 底部中間 Automation → 右上角 + → 搜尋選 Wallet（舊版 iOS 叫 Transaction）。
-                    </Text>
-                    <Text style={styles.silentGuideStep}>
-                      2. 勾選信用卡 → 選 Run Immediately → Next → Create New Shortcut。
-                    </Text>
-                    <Text style={styles.silentGuideStep}>
-                      3. 只加 1 個動作 Get Contents of URL，貼上「Apple Pay 零彈窗靜默網址」→ 點開箭頭把 Method 改 POST、Request Body 維持 JSON → 新增 2 欄：Key 填 amount（Value 選 Shortcut Input → Amount）、Key 填 merchant（Value 選 Shortcut Input → Merchant）→ 點 ✓ 完成！
-                    </Text>
-
-                    <Text style={[styles.silentGuideHeading, { marginTop: 10 }]}>
-                      玩法 ②：綁定銀行消費 Email／簡訊（涵蓋 LINE Pay 綁信用卡！）
-                    </Text>
-                    <Text style={styles.silentGuideStep}>
-                      1. 先點上方「一鍵安裝『秒記 銀行信』捷徑」並貼上你的銀行信靜默網址。
-                    </Text>
-                    <Text style={styles.silentGuideStep}>
-                      2. 到 Shortcuts → Automation → + → 選 Email（或 Message），設定寄件銀行關鍵字 → 選 Run Immediately → 直接點選「秒記 銀行信」即完成！
-                    </Text>
-
-                    <Text style={[styles.silentGuideHeading, { marginTop: 10 }]}>
-                      玩法 ③：iPhone 15 Pro 側邊動作按鈕秒記
-                    </Text>
-                    <Text style={styles.silentGuideStep}>
-                      裝完「秒記」Siri 捷徑後，到 iPhone Settings → Action Button → Shortcut 選擇「秒記」，付完現金長按側邊鍵就能 2 秒記完！
-                    </Text>
-                  </>
-                )}
-              </View>
-            ) : null}
           </>
         ) : null}
       </View>
@@ -1462,19 +1519,133 @@ const styles = StyleSheet.create({
   },
   siriBox: {
     backgroundColor: 'rgba(15, 118, 110, 0.22)',
-    borderRadius: 14,
-    padding: 13,
-    marginBottom: 12,
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 14,
     borderWidth: 1,
     borderColor: 'rgba(94, 234, 212, 0.35)',
   },
   emailBox: {
     backgroundColor: 'rgba(37, 99, 235, 0.16)',
-    borderRadius: 14,
-    padding: 13,
-    marginBottom: 12,
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 14,
     borderWidth: 1,
     borderColor: 'rgba(147, 197, 253, 0.32)',
+  },
+  applePayBox: {
+    backgroundColor: 'rgba(217, 119, 6, 0.15)',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(252, 211, 77, 0.35)',
+  },
+  methodTagRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 6,
+  },
+  methodTagGreen: {
+    backgroundColor: '#5EEAD4',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  methodTagGreenText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  methodTagBlue: {
+    backgroundColor: '#93C5FD',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  methodTagBlueText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  methodTagAmber: {
+    backgroundColor: '#FCD34D',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  methodTagAmberText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  methodTagMeta: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#94A3B8',
+  },
+  applePayCopyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#FCD34D',
+    paddingVertical: 11,
+    borderRadius: 12,
+  },
+  applePayCopyBtnText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  innerGuideToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(255,255,255,0.12)',
+  },
+  innerGuideToggleText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#93C5FD',
+    flex: 1,
+  },
+  innerGuideBox: {
+    marginTop: 8,
+    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+    borderRadius: 11,
+    padding: 11,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  silentGuideSubStep: {
+    fontSize: 12,
+    color: '#5EEAD4',
+    fontWeight: '600',
+    lineHeight: 18,
+    paddingLeft: 10,
+    marginBottom: 3,
+  },
+  testDividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 2,
+    marginBottom: 10,
+  },
+  testDividerLine: {
+    flex: 1,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: '#334155',
+  },
+  testDividerText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#64748B',
   },
   bankInstallBtn: {
     flexDirection: 'row',
@@ -1561,15 +1732,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: '#0F766E',
-    paddingVertical: 11,
+    backgroundColor: '#1E293B',
+    borderWidth: 1,
+    borderColor: '#334155',
+    paddingVertical: 10,
     borderRadius: 12,
-    marginBottom: 10,
   },
   silentTestBtnText: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '700',
-    color: '#F8FAFC',
+    color: '#CBD5E1',
   },
   silentGuideToggle: {
     flexDirection: 'row',
