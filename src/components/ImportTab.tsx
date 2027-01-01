@@ -37,6 +37,8 @@ interface ImportTabProps {
 
 const SIRI_SHORTCUT_ICLOUD_URL =
   'https://www.icloud.com/shortcuts/479440b99cc74c18a227df62348a0f48';
+const BANK_EMAIL_SHORTCUT_ICLOUD_URL =
+  'https://www.icloud.com/shortcuts/b44925c49b374373a98de2ebb8747f8f';
 
 const SAMPLE_APPLE_PAY_EVENTS = [
   { merchant: '星巴克 STARBUCKS', amount: 145 },
@@ -130,6 +132,18 @@ export const ImportTab: React.FC<ImportTabProps> = ({
       Alert.alert(
         '無法自動開啟捷徑',
         `請手動用 Safari 開啟安裝連結：\n${SIRI_SHORTCUT_ICLOUD_URL}`
+      );
+    }
+  };
+
+  const handleInstallBankEmailShortcut = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    try {
+      await Linking.openURL(BANK_EMAIL_SHORTCUT_ICLOUD_URL);
+    } catch {
+      Alert.alert(
+        '無法自動開啟捷徑',
+        `請手動用 Safari 開啟安裝連結：\n${BANK_EMAIL_SHORTCUT_ICLOUD_URL}`
       );
     }
   };
@@ -430,6 +444,56 @@ export const ImportTab: React.FC<ImportTabProps> = ({
               </Text>
             </View>
 
+            {/* 5-Second One-Tap Bank Email / LINE Pay Credit Card Shortcut Installer */}
+            <View style={styles.emailBox}>
+              <View style={styles.siriHeaderRow}>
+                <Ionicons name="mail-unread" size={16} color="#93C5FD" />
+                <Text style={styles.siriBoxTitle}>
+                  銀行信／LINE Pay 綁卡自動記帳（5 秒一鍵安裝！）
+                </Text>
+              </View>
+              <Text style={styles.siriBoxSub}>
+                開好信用卡免費消費 Email 通知，裝完這顆捷徑再到 Shortcuts → Automation → Email（或 Message）選「秒記 銀行信」，刷 LINE Pay 綁卡、Uber Eats、網購全自動入帳＋10 分鐘去重！
+              </Text>
+              <View style={styles.siriBtnStack}>
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.silentCopyBtnSecondary,
+                    pressed && { opacity: 0.85 },
+                  ]}
+                  onPress={() => handleCopySilentUrl('email')}
+                >
+                  <Ionicons
+                    name={
+                      copiedSilentKind === 'email'
+                        ? 'checkmark-circle'
+                        : 'copy-outline'
+                    }
+                    size={15}
+                    color="#5EEAD4"
+                  />
+                  <Text style={styles.silentCopyBtnSecText}>
+                    {copiedSilentKind === 'email'
+                      ? '已複製！請接著點下方「步驟 ② 安裝」'
+                      : '步驟 ①：複製我的銀行信／簡訊靜默網址'}
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.bankInstallBtn,
+                    pressed && { opacity: 0.85 },
+                  ]}
+                  onPress={handleInstallBankEmailShortcut}
+                >
+                  <Ionicons name="download-outline" size={15} color="#FFFFFF" />
+                  <Text style={styles.siriInstallBtnText}>
+                    步驟 ②：一鍵安裝「秒記 銀行信」捷徑（iOS）
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+
             <View style={styles.silentBtnGrid}>
               <Pressable
                 style={({ pressed }) => [
@@ -450,30 +514,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({
                 <Text style={styles.silentCopyBtnSecText}>
                   {copiedSilentKind === 'apple_pay'
                     ? '已複製 Apple Pay 靜默網址'
-                    : '複製 Apple Pay 零彈窗靜默網址'}
-                </Text>
-              </Pressable>
-
-              <Pressable
-                style={({ pressed }) => [
-                  styles.silentCopyBtnSecondary,
-                  pressed && { opacity: 0.85 },
-                ]}
-                onPress={() => handleCopySilentUrl('email')}
-              >
-                <Ionicons
-                  name={
-                    copiedSilentKind === 'email'
-                      ? 'checkmark-circle'
-                      : 'mail-outline'
-                  }
-                  size={15}
-                  color="#5EEAD4"
-                />
-                <Text style={styles.silentCopyBtnSecText}>
-                  {copiedSilentKind === 'email'
-                    ? '已複製銀行信/簡訊網址'
-                    : '複製銀行信／簡訊靜默網址'}
+                    : '複製 Apple Pay 零彈窗靜默網址（1 積木版）'}
                 </Text>
               </Pressable>
             </View>
@@ -1284,6 +1325,23 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     borderWidth: 1,
     borderColor: 'rgba(94, 234, 212, 0.35)',
+  },
+  emailBox: {
+    backgroundColor: 'rgba(37, 99, 235, 0.16)',
+    borderRadius: 14,
+    padding: 13,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(147, 197, 253, 0.32)',
+  },
+  bankInstallBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#0284C7',
+    paddingVertical: 11,
+    borderRadius: 12,
   },
   siriHeaderRow: {
     flexDirection: 'row',

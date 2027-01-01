@@ -55,11 +55,11 @@ const FEATURES: FeatureItem[] = [
     icon: 'mic',
     iconColor: '#2563EB',
     iconBg: '#DBEAFE',
-    title: '② 喊「嘿 Siri，秒記」免開 App 語音補記',
+    title: '② Siri 語音＆銀行信／Apple Pay 全自動入帳',
     subtitle:
-      '5 秒一鍵安裝官方簽章捷徑！付完現金／LINE Pay 喊「嘿 Siri，秒記」說出消費（也能說「12月10號買菜 500」補記過去），Siri 會直接唸出確認！亦支援 Apple Pay 零彈窗入帳。',
-    tags: ['5 秒一鍵安裝', '支援說日期補記', '15 Pro 動作按鈕'],
-    cta: '去安裝 Siri 捷徑',
+      '5 秒一鍵安裝「秒記（Siri 語音）」與「秒記 銀行信（涵蓋 LINE Pay 綁卡、Uber Eats、網購）」兩顆官方捷徑！支援口語補記過去日期與 10 分鐘自動去重，全程零彈窗不跳 Safari。',
+    tags: ['5 秒一鍵安裝', 'LINE Pay 綁卡自動記', '10 分鐘去重'],
+    cta: '去一鍵安裝捷徑',
     highlight: true,
   },
   {
