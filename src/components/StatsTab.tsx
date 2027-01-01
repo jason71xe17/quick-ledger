@@ -24,7 +24,6 @@ import {
   getMonthlySubscriptionEquivalent,
   getTableCounts,
   getTransactionsForMonth,
-  seedDemoData,
   setMonthlyBudget,
 } from '../db/database';
 import { Colors, Shadows, formatCurrency } from '../theme';
@@ -48,6 +47,7 @@ interface StatsTabProps {
   dataVersion: number;
   onDataChanged: () => void;
   onSimulateDeepLink: (url: string) => Promise<void>;
+  onOpenGuide: () => void;
   openImportTrigger?: number;
 }
 
@@ -55,6 +55,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
   dataVersion,
   onDataChanged,
   onSimulateDeepLink,
+  onOpenGuide,
   openImportTrigger = 0,
 }) => {
   const [selectedYM, setSelectedYM] = useState(getYearMonthString());
@@ -170,12 +171,6 @@ export const StatsTab: React.FC<StatsTabProps> = ({
     await setMonthlyBudget(parsed);
     await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     setBudgetModalVisible(false);
-    onDataChanged();
-  };
-
-  const handleSeedDemo = async () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    await seedDemoData();
     onDataChanged();
   };
 
@@ -600,9 +595,15 @@ export const StatsTab: React.FC<StatsTabProps> = ({
         </View>
 
         <View style={styles.dbButtonsRow}>
-          <Pressable style={styles.secondaryBtn} onPress={handleSeedDemo}>
+          <Pressable
+            style={styles.secondaryBtn}
+            onPress={() => {
+              Haptics.selectionAsync();
+              onOpenGuide();
+            }}
+          >
             <Ionicons name="sparkles-outline" size={15} color={Colors.primary} />
-            <Text style={styles.secondaryBtnText}>新增範例資料</Text>
+            <Text style={styles.secondaryBtnText}>重看功能導覽</Text>
           </Pressable>
           <Pressable style={styles.dangerBtn} onPress={handleClearAll}>
             <Ionicons name="trash-outline" size={15} color={Colors.danger} />

@@ -549,6 +549,7 @@ function MainApp() {
             dataVersion={dataVersion}
             onDataChanged={handleDataChanged}
             onSimulateDeepLink={handleIncomingUrl}
+            onOpenGuide={() => setGuideVisible(true)}
             openImportTrigger={openImportTrigger}
           />
         )}

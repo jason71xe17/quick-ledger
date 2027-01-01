@@ -26,7 +26,6 @@ import {
   getMonthTotal,
   getRecentTransactions,
   getTodayTotal,
-  seedDemoData,
 } from '../db/database';
 import { supabase } from '../lib/supabase';
 import { Colors, Shadows, formatCurrency } from '../theme';
@@ -91,6 +90,7 @@ export const QuickAddTab: React.FC<QuickAddTabProps> = ({
   const [phraseText, setPhraseText] = useState('');
   const [isListening, setIsListening] = useState(false);
   const [voiceHint, setVoiceHint] = useState<string | null>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
   const phraseInputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
   const recognitionRef = useRef<{ stop: () => void; abort?: () => void } | null>(null);
   const voiceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -418,11 +418,13 @@ export const QuickAddTab: React.FC<QuickAddTabProps> = ({
     );
   };
 
-  const handleSeedDemo = async () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    await seedDemoData();
-    showToast('已載入範例資料，切換下方分頁看看報表與訂閱！');
-    onDataChanged();
+  const handleTrySamplePhrase = (sample: string) => {
+    Haptics.selectionAsync();
+    setViewMode('add');
+    setPhraseText(sample);
+    setVoiceHint(null);
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+    showToast('已帶入上方範例預覽（尚未存檔），滿意再按「秒記」或按 × 清除');
   };
 
   const groupedTransactions = useMemo(() => {
@@ -465,6 +467,7 @@ export const QuickAddTab: React.FC<QuickAddTabProps> = ({
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <ScrollView
+        ref={scrollRef}
         style={styles.container}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
@@ -1025,11 +1028,45 @@ export const QuickAddTab: React.FC<QuickAddTabProps> = ({
             <Ionicons name="receipt-outline" size={38} color={Colors.inkMuted} />
             <Text style={styles.emptyTitle}>還沒有記帳紀錄</Text>
             <Text style={styles.emptyDesc}>
-              試著在上方輸入一筆消費，或先載入範例資料體驗完整功能。
+              點下方任一句範例試試自動解析（僅預覽、不會自動存檔）：
             </Text>
-            <Pressable style={styles.demoBtn} onPress={handleSeedDemo}>
-              <Ionicons name="sparkles-outline" size={16} color={Colors.primary} />
-              <Text style={styles.demoBtnText}>載入範例資料體驗</Text>
+            <View style={styles.samplePillRow}>
+              {['7-11 拿鐵 55', '昨天牛肉麵 180', '12月10號買菜 500'].map(
+                (sample) => (
+                  <Pressable
+                    key={sample}
+                    style={({ pressed }) => [
+                      styles.samplePill,
+                      pressed && { opacity: 0.75 },
+                    ]}
+                    onPress={() => handleTrySamplePhrase(sample)}
+                  >
+                    <Ionicons
+                      name="sparkles-outline"
+                      size={13}
+                      color={Colors.primary}
+                    />
+                    <Text style={styles.samplePillText}>{sample}</Text>
+                  </Pressable>
+                )
+              )}
+            </View>
+            <Pressable
+              style={({ pressed }) => [
+                styles.demoBtn,
+                pressed && { opacity: 0.8 },
+              ]}
+              onPress={() => {
+                Haptics.selectionAsync();
+                onOpenGuide();
+              }}
+            >
+              <Ionicons
+                name="help-circle-outline"
+                size={16}
+                color={Colors.primary}
+              />
+              <Text style={styles.demoBtnText}>看 30 秒重點功能導覽</Text>
             </Pressable>
           </View>
         ) : (
@@ -1853,5 +1890,28 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
+  },
+  samplePillRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
+    marginBottom: 14,
+  },
+  samplePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: Colors.background,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  samplePillText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.ink,
   },
 });
