@@ -1,0 +1,1211 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Alert,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
+import {
+  EXPENSE_CATEGORIES,
+  INCOME_CATEGORIES,
+  QUICK_AMOUNTS,
+  getCategoryConfig,
+} from '../constants/categories';
+import {
+  addTransaction,
+  deleteTransaction,
+  getMonthTotal,
+  getRecentTransactions,
+  getTodayTotal,
+  seedDemoData,
+} from '../db/database';
+import { Colors, Shadows, formatCurrency } from '../theme';
+import { Transaction, TransactionType } from '../types';
+import {
+  addDaysToToday,
+  formatDateGroupLabel,
+  formatTimeShort,
+  getLocalDateString,
+  getLocalISOTimestamp,
+  getYearMonthString,
+  isValidDateString,
+} from '../utils/date';
+
+interface QuickAddTabProps {
+  dataVersion: number;
+  onDataChanged: () => void;
+}
+
+export const QuickAddTab: React.FC<QuickAddTabProps> = ({
+  dataVersion,
+  onDataChanged,
+}) => {
+  const [viewMode, setViewMode] = useState<'add' | 'list'>('add');
+  const [listFilter, setListFilter] = useState<'all' | 'expense' | 'income'>('all');
+  const [txType, setTxType] = useState<TransactionType>('expense');
+  const [dateMode, setDateMode] = useState<'today' | 'yesterday' | 'dayBefore' | 'custom'>('today');
+  const [customDateText, setCustomDateText] = useState(addDaysToToday(-1));
+  const [amountText, setAmountText] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('food');
+  const [note, setNote] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const [monthExpense, setMonthExpense] = useState(0);
+  const [monthIncome, setMonthIncome] = useState(0);
+  const [todayTotal, setTodayTotal] = useState(0);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+
+  const loadData = useCallback(async () => {
+    const currentYM = getYearMonthString();
+    const [mExp, mInc, tTotal, recent] = await Promise.all([
+      getMonthTotal(currentYM, 'expense'),
+      getMonthTotal(currentYM, 'income'),
+      getTodayTotal('expense'),
+      getRecentTransactions(50),
+    ]);
+    setMonthExpense(mExp);
+    setMonthIncome(mInc);
+    setTodayTotal(tTotal);
+    setTransactions(recent);
+  }, []);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData, dataVersion]);
+
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+    setTimeout(() => {
+      setToast((prev) => (prev === message ? null : prev));
+    }, 1800);
+  }, []);
+
+  const handleQuickAmount = (delta: number) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    const current = Number(amountText) || 0;
+    setAmountText(String(current + delta));
+  };
+
+  const handleSelectCategory = (key: string) => {
+    Haptics.selectionAsync();
+    setSelectedCategory(key);
+  };
+
+  const handleSwitchType = (nextType: TransactionType) => {
+    if (nextType === txType) return;
+    Haptics.selectionAsync();
+    setTxType(nextType);
+    setSelectedCategory(nextType === 'income' ? 'inc_salary' : 'food');
+  };
+
+  const resolvedDateString = useMemo(() => {
+    if (dateMode === 'today') return getLocalDateString();
+    if (dateMode === 'yesterday') return addDaysToToday(-1);
+    if (dateMode === 'dayBefore') return addDaysToToday(-2);
+    return customDateText.trim();
+  }, [dateMode, customDateText]);
+
+  const shiftCustomDate = (deltaDays: number) => {
+    Haptics.selectionAsync();
+    const base = isValidDateString(customDateText.trim())
+      ? new Date(`${customDateText.trim()}T12:00:00`)
+      : new Date();
+    base.setDate(base.getDate() + deltaDays);
+    setCustomDateText(getLocalDateString(base));
+  };
+
+  const handleSubmit = async () => {
+    const parsedAmount = Number(amountText);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      Alert.alert('請輸入金額', '輸入大於 0 的金額就能 3 秒完成記帳！');
+      return;
+    }
+
+    if (dateMode === 'custom' && !isValidDateString(resolvedDateString)) {
+      Alert.alert('日期格式錯誤', '請輸入 YYYY-MM-DD，例如 2026-12-29');
+      return;
+    }
+
+    const nowIso = getLocalISOTimestamp();
+    const createdAt =
+      dateMode === 'today'
+        ? nowIso
+        : `${resolvedDateString}T${nowIso.slice(11, 19)}`;
+
+    setSubmitting(true);
+    try {
+      await addTransaction(
+        parsedAmount,
+        selectedCategory,
+        note,
+        createdAt,
+        undefined,
+        'manual',
+        txType
+      );
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      const catLabel = getCategoryConfig(selectedCategory).label;
+      const datePrefix =
+        dateMode === 'today'
+          ? ''
+          : `（${formatDateGroupLabel(resolvedDateString)}）`;
+      setAmountText('');
+      setNote('');
+      Keyboard.dismiss();
+      showToast(
+        txType === 'income'
+          ? `已記收入${datePrefix} ${catLabel} +${formatCurrency(parsedAmount)}`
+          : `已記一筆${datePrefix} ${catLabel} ${formatCurrency(parsedAmount)}`
+      );
+      onDataChanged();
+    } catch (err) {
+      Alert.alert('儲存失敗', String(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDelete = (tx: Transaction) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    const cat = getCategoryConfig(tx.category);
+    Alert.alert(
+      '刪除這筆紀錄？',
+      `${tx.note || cat.label}（${formatCurrency(tx.amount)}）`,
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '刪除',
+          style: 'destructive',
+          onPress: async () => {
+            await deleteTransaction(tx.id);
+            onDataChanged();
+          },
+        },
+      ]
+    );
+  };
+
+  const handleSeedDemo = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    await seedDemoData();
+    showToast('已載入範例資料，切換下方分頁看看報表與訂閱！');
+    onDataChanged();
+  };
+
+  const groupedTransactions = useMemo(() => {
+    const filtered =
+      viewMode === 'list' && listFilter !== 'all'
+        ? transactions.filter((tx) => (tx.type ?? 'expense') === listFilter)
+        : transactions;
+
+    const map = new Map<
+      string,
+      { date: string; expenseTotal: number; incomeTotal: number; items: Transaction[] }
+    >();
+    for (const tx of filtered) {
+      const dateStr = tx.created_at.slice(0, 10);
+      const existing = map.get(dateStr);
+      const isIncome = tx.type === 'income';
+      if (existing) {
+        existing.items.push(tx);
+        if (isIncome) existing.incomeTotal += tx.amount;
+        else existing.expenseTotal += tx.amount;
+      } else {
+        map.set(dateStr, {
+          date: dateStr,
+          expenseTotal: isIncome ? 0 : tx.amount,
+          incomeTotal: isIncome ? tx.amount : 0,
+          items: [tx],
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [transactions, viewMode, listFilter]);
+
+  const activeCategories =
+    txType === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+  const monthBalance = monthIncome - monthExpense;
+
+  return (
+    <KeyboardAvoidingView
+      style={styles.flex}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Top Hero Summary */}
+        <View style={styles.heroCard}>
+          <View style={styles.heroTopRow}>
+            <View>
+              <Text style={styles.heroLabel}>本月總支出</Text>
+              <Text style={styles.heroAmount}>{formatCurrency(monthExpense)}</Text>
+            </View>
+            <View style={styles.heroBadge}>
+              <Ionicons name="flash" size={14} color="#5EEAD4" />
+              <Text style={styles.heroBadgeText}>秒記</Text>
+            </View>
+          </View>
+
+          <View style={styles.heroDivider} />
+
+          <View style={styles.heroStatsRow}>
+            <View style={styles.heroStatItem}>
+              <Text style={styles.heroStatLabel}>本月收入</Text>
+              <Text style={[styles.heroStatValue, { color: '#5EEAD4' }]}>
+                +{formatCurrency(monthIncome)}
+              </Text>
+            </View>
+            <View style={styles.heroVerticalDivider} />
+            <View style={styles.heroStatItem}>
+              <Text style={styles.heroStatLabel}>本月結餘</Text>
+              <Text
+                style={[
+                  styles.heroStatValue,
+                  { color: monthBalance >= 0 ? '#F8FAFC' : '#FCA5A5' },
+                ]}
+              >
+                {monthBalance >= 0 ? '+' : ''}
+                {formatCurrency(monthBalance)}
+              </Text>
+            </View>
+            <View style={styles.heroVerticalDivider} />
+            <View style={styles.heroStatItem}>
+              <Text style={styles.heroStatLabel}>今日支出</Text>
+              <Text style={styles.heroStatValue}>{formatCurrency(todayTotal)}</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Mode Toggle: Quick Add vs Full Details List */}
+        <View style={styles.modeToggleWrap}>
+          <Pressable
+            style={[
+              styles.modeToggleBtn,
+              viewMode === 'add' && styles.modeToggleBtnActive,
+            ]}
+            onPress={() => {
+              Haptics.selectionAsync();
+              setViewMode('add');
+            }}
+          >
+            <Ionicons
+              name="flash-outline"
+              size={15}
+              color={viewMode === 'add' ? Colors.primary : Colors.inkSecondary}
+            />
+            <Text
+              style={[
+                styles.modeToggleText,
+                viewMode === 'add' && styles.modeToggleTextActive,
+              ]}
+            >
+              快速記帳
+            </Text>
+          </Pressable>
+          <Pressable
+            style={[
+              styles.modeToggleBtn,
+              viewMode === 'list' && styles.modeToggleBtnActive,
+            ]}
+            onPress={() => {
+              Haptics.selectionAsync();
+              setViewMode('list');
+            }}
+          >
+            <Ionicons
+              name="list-outline"
+              size={15}
+              color={viewMode === 'list' ? Colors.primary : Colors.inkSecondary}
+            />
+            <Text
+              style={[
+                styles.modeToggleText,
+                viewMode === 'list' && styles.modeToggleTextActive,
+              ]}
+            >
+              消費明細 ({transactions.length})
+            </Text>
+          </Pressable>
+        </View>
+
+        {/* Feedback Toast */}
+        {toast ? (
+          <View style={styles.toast}>
+            <Ionicons name="checkmark-circle" size={18} color={Colors.primary} />
+            <Text style={styles.toastText}>{toast}</Text>
+          </View>
+        ) : null}
+
+        {/* 3-Second Quick Input Card (hidden in full Details view) */}
+        {viewMode === 'add' ? (
+        <View style={styles.inputCard}>
+          <View style={styles.cardHeaderRow}>
+            <View style={styles.typeToggleWrap}>
+              <Pressable
+                style={[
+                  styles.typeToggleBtn,
+                  txType === 'expense' && styles.typeToggleBtnExpense,
+                ]}
+                onPress={() => handleSwitchType('expense')}
+              >
+                <Text
+                  style={[
+                    styles.typeToggleText,
+                    txType === 'expense' && styles.typeToggleTextActive,
+                  ]}
+                >
+                  支出
+                </Text>
+              </Pressable>
+              <Pressable
+                style={[
+                  styles.typeToggleBtn,
+                  txType === 'income' && styles.typeToggleBtnIncome,
+                ]}
+                onPress={() => handleSwitchType('income')}
+              >
+                <Text
+                  style={[
+                    styles.typeToggleText,
+                    txType === 'income' && styles.typeToggleTextActive,
+                  ]}
+                >
+                  收入
+                </Text>
+              </Pressable>
+            </View>
+            {amountText.length > 0 ? (
+              <Pressable
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  setAmountText('');
+                }}
+                hitSlop={10}
+              >
+                <Text style={styles.clearBtnText}>清除金額</Text>
+              </Pressable>
+            ) : (
+              <Text style={styles.cardHint}>
+                {txType === 'income' ? '記錄薪資 / 獎金 / 股息' : '3 秒快速記帳'}
+              </Text>
+            )}
+          </View>
+
+          {/* Amount Row */}
+          <View style={styles.amountInputBox}>
+            <Text style={styles.currencyPrefix}>NT$</Text>
+            <TextInput
+              style={styles.amountInput}
+              value={amountText}
+              onChangeText={(text) => setAmountText(text.replace(/[^0-9]/g, ''))}
+              placeholder="0"
+              placeholderTextColor={Colors.inkMuted}
+              keyboardType="number-pad"
+              returnKeyType="done"
+              maxLength={8}
+            />
+          </View>
+
+          {/* Quick Amount Chips */}
+          <View style={styles.chipsRow}>
+            {QUICK_AMOUNTS.map((val) => (
+              <Pressable
+                key={val}
+                style={({ pressed }) => [
+                  styles.amountChip,
+                  pressed && styles.amountChipPressed,
+                ]}
+                onPress={() => handleQuickAmount(val)}
+              >
+                <Text style={styles.amountChipText}>+{val}</Text>
+              </Pressable>
+            ))}
+          </View>
+
+          {/* Category Grid */}
+          <View style={styles.categoryGrid}>
+            {activeCategories.map((cat) => {
+              const isSelected = selectedCategory === cat.key;
+              return (
+                <Pressable
+                  key={cat.key}
+                  style={[
+                    styles.categoryItem,
+                    txType === 'income' && styles.categoryItemIncome,
+                    isSelected && {
+                      backgroundColor: cat.bgColor,
+                      borderColor: cat.color,
+                    },
+                  ]}
+                  onPress={() => handleSelectCategory(cat.key)}
+                >
+                  <Ionicons
+                    name={cat.icon as keyof typeof Ionicons.glyphMap}
+                    size={20}
+                    color={isSelected ? cat.color : Colors.inkSecondary}
+                  />
+                  <Text
+                    style={[
+                      styles.categoryLabel,
+                      isSelected && { color: cat.color, fontWeight: '700' },
+                    ]}
+                  >
+                    {cat.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {/* Quick Date Selector (Today / Yesterday / Day Before / Custom) */}
+          <View style={styles.dateRow}>
+            <Ionicons
+              name="calendar-outline"
+              size={15}
+              color={dateMode === 'today' ? Colors.inkMuted : Colors.primary}
+            />
+            {(
+              [
+                { key: 'today', label: '今天' },
+                { key: 'yesterday', label: '昨天' },
+                { key: 'dayBefore', label: '前天' },
+                { key: 'custom', label: '自訂' },
+              ] as const
+            ).map((opt) => {
+              const active = dateMode === opt.key;
+              return (
+                <Pressable
+                  key={opt.key}
+                  style={[
+                    styles.dateChip,
+                    active && styles.dateChipActive,
+                  ]}
+                  onPress={() => {
+                    Haptics.selectionAsync();
+                    setDateMode(opt.key);
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.dateChipText,
+                      active && styles.dateChipTextActive,
+                    ]}
+                  >
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {dateMode === 'custom' ? (
+            <View style={styles.customDateRow}>
+              <Pressable
+                style={styles.customDateArrow}
+                onPress={() => shiftCustomDate(-1)}
+              >
+                <Ionicons name="chevron-back" size={16} color={Colors.ink} />
+              </Pressable>
+              <TextInput
+                style={styles.customDateInput}
+                value={customDateText}
+                onChangeText={setCustomDateText}
+                placeholder="YYYY-MM-DD"
+                placeholderTextColor={Colors.inkMuted}
+                maxLength={10}
+              />
+              <Pressable
+                style={styles.customDateArrow}
+                onPress={() => shiftCustomDate(1)}
+              >
+                <Ionicons name="chevron-forward" size={16} color={Colors.ink} />
+              </Pressable>
+            </View>
+          ) : dateMode !== 'today' ? (
+            <Text style={styles.backfillHint}>
+              補記日期：{resolvedDateString}（{formatDateGroupLabel(resolvedDateString)}）
+            </Text>
+          ) : null}
+
+          {/* Note Input + Submit */}
+          <View style={styles.bottomActionRow}>
+            <TextInput
+              style={styles.noteInput}
+              value={note}
+              onChangeText={setNote}
+              placeholder={
+                txType === 'income'
+                  ? '備註（選填，例：12月薪資、00878配息）'
+                  : '備註（選填，例：便當、台電電費、停車）'
+              }
+              placeholderTextColor={Colors.inkMuted}
+              returnKeyType="done"
+              onSubmitEditing={handleSubmit}
+            />
+            <Pressable
+              style={({ pressed }) => [
+                styles.submitButton,
+                txType === 'income' && { backgroundColor: Colors.success },
+                pressed && styles.submitButtonPressed,
+                submitting && styles.submitButtonDisabled,
+              ]}
+              onPress={handleSubmit}
+              disabled={submitting}
+            >
+              <Ionicons name="checkmark" size={20} color="#FFFFFF" />
+              <Text style={styles.submitButtonText}>
+                {txType === 'income' ? '記收入' : '記一筆'}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+        ) : (
+          <View style={styles.filterRow}>
+            {(
+              [
+                { key: 'all', label: '全部明細' },
+                { key: 'expense', label: '只看支出' },
+                { key: 'income', label: '只看收入' },
+              ] as const
+            ).map((opt) => (
+              <Pressable
+                key={opt.key}
+                style={[
+                  styles.filterChip,
+                  listFilter === opt.key && styles.filterChipActive,
+                ]}
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  setListFilter(opt.key);
+                }}
+              >
+                <Text
+                  style={[
+                    styles.filterChipText,
+                    listFilter === opt.key && styles.filterChipTextActive,
+                  ]}
+                >
+                  {opt.label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
+
+        {/* Recent Transactions Section */}
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>最近消費紀錄</Text>
+          <Text style={styles.sectionSub}>{transactions.length} 筆</Text>
+        </View>
+
+        {groupedTransactions.length === 0 ? (
+          <View style={styles.emptyCard}>
+            <Ionicons name="receipt-outline" size={38} color={Colors.inkMuted} />
+            <Text style={styles.emptyTitle}>還沒有記帳紀錄</Text>
+            <Text style={styles.emptyDesc}>
+              試著在上方輸入一筆消費，或先載入範例資料體驗完整功能。
+            </Text>
+            <Pressable style={styles.demoBtn} onPress={handleSeedDemo}>
+              <Ionicons name="sparkles-outline" size={16} color={Colors.primary} />
+              <Text style={styles.demoBtnText}>載入範例資料體驗</Text>
+            </Pressable>
+          </View>
+        ) : (
+          groupedTransactions.map((group) => (
+            <View key={group.date} style={styles.dateGroup}>
+              <View style={styles.dateGroupHeader}>
+                <Text style={styles.dateGroupLabel}>
+                  {formatDateGroupLabel(group.date)}
+                </Text>
+                <Text style={styles.dateGroupTotal}>
+                  {group.incomeTotal > 0
+                    ? `收 +${formatCurrency(group.incomeTotal)}${
+                        group.expenseTotal > 0 ? ' · ' : ''
+                      }`
+                    : ''}
+                  {group.expenseTotal > 0
+                    ? `支 ${formatCurrency(group.expenseTotal)}`
+                    : ''}
+                </Text>
+              </View>
+
+              <View style={styles.txListCard}>
+                {group.items.map((tx, idx) => {
+                  const cat = getCategoryConfig(tx.category);
+                  const isLast = idx === group.items.length - 1;
+                  return (
+                    <Pressable
+                      key={tx.id}
+                      style={({ pressed }) => [
+                        styles.txRow,
+                        !isLast && styles.txRowBorder,
+                        pressed && styles.txRowPressed,
+                      ]}
+                      onLongPress={() => handleDelete(tx)}
+                    >
+                      <View
+                        style={[
+                          styles.txIconCircle,
+                          { backgroundColor: cat.bgColor },
+                        ]}
+                      >
+                        <Ionicons
+                          name={cat.icon as keyof typeof Ionicons.glyphMap}
+                          size={18}
+                          color={cat.color}
+                        />
+                      </View>
+
+                      <View style={styles.txInfo}>
+                        <Text style={styles.txTitle} numberOfLines={1}>
+                          {tx.note || cat.label}
+                        </Text>
+                        <Text style={styles.txMeta}>
+                          {cat.label} · {formatTimeShort(tx.created_at)}
+                          {tx.source && tx.source !== 'manual'
+                            ? ` · ${tx.source}`
+                            : ''}
+                        </Text>
+                      </View>
+
+                      <Text
+                        style={[
+                          styles.txAmount,
+                          tx.type === 'income' && { color: Colors.success },
+                        ]}
+                      >
+                        {tx.type === 'income' ? '+' : '-'}
+                        {formatCurrency(tx.amount)}
+                      </Text>
+
+                      <Pressable
+                        style={styles.deleteIconBtn}
+                        onPress={() => handleDelete(tx)}
+                        hitSlop={8}
+                      >
+                        <Ionicons
+                          name="trash-outline"
+                          size={16}
+                          color={Colors.inkMuted}
+                        />
+                      </Pressable>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          ))
+        )}
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+};
+
+const styles = StyleSheet.create({
+  flex: { flex: 1, minHeight: 0 },
+  container: {
+    flex: 1,
+    minHeight: 0,
+    backgroundColor: Colors.background,
+  },
+  content: {
+    padding: 16,
+    paddingBottom: 40,
+  },
+  modeToggleWrap: {
+    flexDirection: 'row',
+    backgroundColor: Colors.surfaceMuted,
+    borderRadius: 14,
+    padding: 4,
+    marginBottom: 12,
+  },
+  modeToggleBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 9,
+    borderRadius: 10,
+  },
+  modeToggleBtnActive: {
+    backgroundColor: Colors.surface,
+    ...Shadows.card,
+  },
+  modeToggleText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.inkSecondary,
+  },
+  modeToggleTextActive: {
+    color: Colors.primary,
+    fontWeight: '700',
+  },
+  filterRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 12,
+  },
+  filterChip: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  filterChipActive: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  filterChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.inkSecondary,
+  },
+  filterChipTextActive: {
+    color: '#FFFFFF',
+  },
+  heroCard: {
+    backgroundColor: Colors.cardDark,
+    borderRadius: 20,
+    padding: 20,
+    marginBottom: 14,
+    ...Shadows.floating,
+  },
+  heroTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+  },
+  heroLabel: {
+    color: '#94A3B8',
+    fontSize: 13,
+    fontWeight: '500',
+    marginBottom: 4,
+  },
+  heroAmount: {
+    color: '#FFFFFF',
+    fontSize: 30,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  heroBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: Colors.cardDarkSecondary,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  heroBadgeText: {
+    color: '#5EEAD4',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  heroDivider: {
+    height: 1,
+    backgroundColor: '#1E293B',
+    marginVertical: 14,
+  },
+  heroStatsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  heroStatItem: {
+    flex: 1,
+  },
+  heroVerticalDivider: {
+    width: 1,
+    height: 28,
+    backgroundColor: '#1E293B',
+    marginHorizontal: 14,
+  },
+  heroStatLabel: {
+    color: '#94A3B8',
+    fontSize: 12,
+    marginBottom: 2,
+  },
+  heroStatValue: {
+    color: '#F8FAFC',
+    fontSize: 14,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  typeToggleWrap: {
+    flexDirection: 'row',
+    backgroundColor: Colors.surfaceMuted,
+    borderRadius: 10,
+    padding: 3,
+  },
+  typeToggleBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  typeToggleBtnExpense: {
+    backgroundColor: Colors.cardDark,
+  },
+  typeToggleBtnIncome: {
+    backgroundColor: Colors.success,
+  },
+  typeToggleText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.inkSecondary,
+  },
+  typeToggleTextActive: {
+    color: '#FFFFFF',
+  },
+  toast: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: Colors.primaryLight,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginBottom: 12,
+  },
+  toastText: {
+    color: Colors.primaryDark,
+    fontSize: 13,
+    fontWeight: '600',
+    flex: 1,
+  },
+  inputCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: 20,
+    padding: 16,
+    marginBottom: 20,
+    ...Shadows.card,
+  },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  cardTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: Colors.ink,
+  },
+  cardHint: {
+    fontSize: 12,
+    color: Colors.inkMuted,
+  },
+  clearBtnText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.danger,
+  },
+  amountInputBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.background,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  currencyPrefix: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: Colors.inkSecondary,
+    marginRight: 8,
+  },
+  amountInput: {
+    flex: 1,
+    fontSize: 32,
+    fontWeight: '800',
+    color: Colors.ink,
+    padding: 0,
+    fontVariant: ['tabular-nums'],
+  },
+  chipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 14,
+  },
+  amountChip: {
+    backgroundColor: Colors.surfaceMuted,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  amountChipPressed: {
+    backgroundColor: Colors.primaryLight,
+  },
+  amountChipText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.inkSecondary,
+    fontVariant: ['tabular-nums'],
+  },
+  categoryGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 14,
+  },
+  categoryItem: {
+    width: '23%',
+    flexGrow: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 9,
+    borderRadius: 12,
+    backgroundColor: Colors.background,
+    borderWidth: 1.5,
+    borderColor: 'transparent',
+    gap: 4,
+  },
+  categoryItemIncome: {
+    width: '31%',
+  },
+  dateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 10,
+  },
+  dateChip: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: Colors.background,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  dateChipActive: {
+    backgroundColor: Colors.primaryLight,
+    borderColor: Colors.primary,
+  },
+  dateChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.inkSecondary,
+  },
+  dateChipTextActive: {
+    color: Colors.primaryDark,
+    fontWeight: '700',
+  },
+  customDateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 10,
+  },
+  customDateArrow: {
+    padding: 9,
+    borderRadius: 10,
+    backgroundColor: Colors.surfaceMuted,
+  },
+  customDateInput: {
+    flex: 1,
+    backgroundColor: Colors.background,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.ink,
+    textAlign: 'center',
+    fontVariant: ['tabular-nums'],
+  },
+  backfillHint: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.primaryDark,
+    marginBottom: 8,
+    paddingHorizontal: 2,
+  },
+  categoryLabel: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: Colors.inkSecondary,
+  },
+  bottomActionRow: {
+    flexDirection: 'row',
+    gap: 10,
+    alignItems: 'center',
+  },
+  noteInput: {
+    flex: 1,
+    backgroundColor: Colors.background,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    fontSize: 14,
+    color: Colors.ink,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  submitButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    borderRadius: 12,
+  },
+  submitButtonPressed: {
+    backgroundColor: Colors.primaryDark,
+  },
+  submitButtonDisabled: {
+    opacity: 0.6,
+  },
+  submitButtonText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'baseline',
+    marginBottom: 10,
+    paddingHorizontal: 2,
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: Colors.ink,
+  },
+  sectionSub: {
+    fontSize: 13,
+    color: Colors.inkMuted,
+  },
+  emptyCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: 18,
+    padding: 28,
+    alignItems: 'center',
+    ...Shadows.card,
+  },
+  emptyTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: Colors.ink,
+    marginTop: 10,
+  },
+  emptyDesc: {
+    fontSize: 13,
+    color: Colors.inkSecondary,
+    textAlign: 'center',
+    marginTop: 6,
+    lineHeight: 20,
+  },
+  demoBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 16,
+    backgroundColor: Colors.primaryLight,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 999,
+  },
+  demoBtnText: {
+    color: Colors.primaryDark,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  dateGroup: {
+    marginBottom: 14,
+  },
+  dateGroupHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
+    paddingHorizontal: 4,
+  },
+  dateGroupLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.inkSecondary,
+  },
+  dateGroupTotal: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.inkMuted,
+    fontVariant: ['tabular-nums'],
+  },
+  txListCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: 16,
+    overflow: 'hidden',
+    ...Shadows.card,
+  },
+  txRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  txRowBorder: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Colors.border,
+  },
+  txRowPressed: {
+    backgroundColor: Colors.background,
+  },
+  txIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  txInfo: {
+    flex: 1,
+    marginRight: 8,
+  },
+  txTitle: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: Colors.ink,
+  },
+  txMeta: {
+    fontSize: 12,
+    color: Colors.inkMuted,
+    marginTop: 2,
+  },
+  txAmount: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: Colors.ink,
+    fontVariant: ['tabular-nums'],
+    marginRight: 8,
+  },
+  deleteIconBtn: {
+    padding: 4,
+  },
+});
