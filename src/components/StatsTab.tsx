@@ -48,12 +48,14 @@ interface StatsTabProps {
   dataVersion: number;
   onDataChanged: () => void;
   onSimulateDeepLink: (url: string) => Promise<void>;
+  openImportTrigger?: number;
 }
 
 export const StatsTab: React.FC<StatsTabProps> = ({
   dataVersion,
   onDataChanged,
   onSimulateDeepLink,
+  openImportTrigger = 0,
 }) => {
   const [selectedYM, setSelectedYM] = useState(getYearMonthString());
   const [monthTotal, setMonthTotal] = useState(0);
@@ -79,6 +81,12 @@ export const StatsTab: React.FC<StatsTabProps> = ({
   const [budgetInput, setBudgetInput] = useState('');
   const [backupBusy, setBackupBusy] = useState(false);
   const [importModalVisible, setImportModalVisible] = useState(false);
+
+  useEffect(() => {
+    if (openImportTrigger > 0) {
+      setImportModalVisible(true);
+    }
+  }, [openImportTrigger]);
 
   const last7Days = useMemo(() => getLast7DaysStrings(), [dataVersion]);
 

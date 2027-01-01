@@ -47,11 +47,15 @@ import {
 interface QuickAddTabProps {
   dataVersion: number;
   onDataChanged: () => void;
+  onOpenGuide: () => void;
+  openCloudTrigger?: number;
 }
 
 export const QuickAddTab: React.FC<QuickAddTabProps> = ({
   dataVersion,
   onDataChanged,
+  onOpenGuide,
+  openCloudTrigger = 0,
 }) => {
   const [viewMode, setViewMode] = useState<'add' | 'list'>('add');
   const [listFilter, setListFilter] = useState<'all' | 'expense' | 'income'>('all');
@@ -70,6 +74,12 @@ export const QuickAddTab: React.FC<QuickAddTabProps> = ({
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [cloudModalVisible, setCloudModalVisible] = useState(false);
   const [cloudUserEmail, setCloudUserEmail] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (openCloudTrigger > 0) {
+      setCloudModalVisible(true);
+    }
+  }, [openCloudTrigger]);
 
   // 一句話 / 語音秒記
   const [phraseText, setPhraseText] = useState('');
@@ -461,26 +471,42 @@ export const QuickAddTab: React.FC<QuickAddTabProps> = ({
               <Text style={styles.heroLabel}>本月總支出</Text>
               <Text style={styles.heroAmount}>{formatCurrency(monthExpense)}</Text>
             </View>
-            <Pressable
-              style={({ pressed }) => [
-                styles.heroBadge,
-                cloudUserEmail && styles.heroBadgeConnected,
-                pressed && { opacity: 0.8 },
-              ]}
-              onPress={() => {
-                Haptics.selectionAsync();
-                setCloudModalVisible(true);
-              }}
-            >
-              {cloudUserEmail ? (
-                <View style={styles.heroOnlineDot} />
-              ) : (
-                <Ionicons name="cloud-outline" size={14} color="#5EEAD4" />
-              )}
-              <Text style={styles.heroBadgeText}>
-                {cloudUserEmail ? '雲端已連線' : '登入同步'}
-              </Text>
-            </Pressable>
+            <View style={styles.heroActionsRow}>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.guideIconBtn,
+                  pressed && { opacity: 0.75 },
+                ]}
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  onOpenGuide();
+                }}
+                hitSlop={6}
+              >
+                <Ionicons name="help-circle-outline" size={16} color="#CBD5E1" />
+                <Text style={styles.guideIconText}>導覽</Text>
+              </Pressable>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.heroBadge,
+                  cloudUserEmail && styles.heroBadgeConnected,
+                  pressed && { opacity: 0.8 },
+                ]}
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  setCloudModalVisible(true);
+                }}
+              >
+                {cloudUserEmail ? (
+                  <View style={styles.heroOnlineDot} />
+                ) : (
+                  <Ionicons name="cloud-outline" size={14} color="#5EEAD4" />
+                )}
+                <Text style={styles.heroBadgeText}>
+                  {cloudUserEmail ? '雲端已連線' : '登入同步'}
+                </Text>
+              </Pressable>
+            </View>
           </View>
 
           <View style={styles.heroDivider} />
@@ -1676,6 +1702,27 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     marginTop: 6,
     paddingLeft: 2,
+  },
+  heroActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  guideIconBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  guideIconText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#E2E8F0',
   },
   phrasePreviewRow: {
     flexDirection: 'row',

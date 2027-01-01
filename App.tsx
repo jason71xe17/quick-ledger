@@ -11,6 +11,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -21,6 +22,10 @@ import {
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
 import { DividendsTab } from './src/components/DividendsTab';
+import {
+  FeatureGuideModal,
+  GuideActionTarget,
+} from './src/components/FeatureGuideModal';
 import { QuickAddTab } from './src/components/QuickAddTab';
 import { StatsTab } from './src/components/StatsTab';
 import { SubscriptionsTab } from './src/components/SubscriptionsTab';
@@ -109,6 +114,72 @@ function MainApp() {
   const [activeTab, setActiveTab] = useState<TabKey>('quick');
   const [dataVersion, setDataVersion] = useState(0);
   const [autoBanner, setAutoBanner] = useState<string | null>(null);
+
+  // 新手 / 重點功能導覽彈窗
+  const [guideVisible, setGuideVisible] = useState(false);
+  const [openImportTrigger, setOpenImportTrigger] = useState(0);
+  const [openCloudTrigger, setOpenCloudTrigger] = useState(0);
+
+  const markGuideSeen = useCallback(() => {
+    try {
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.localStorage.setItem('ql_seen_feature_guide_v1', '1');
+      } else {
+        void AsyncStorage.setItem('ql_seen_feature_guide_v1', '1');
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleCloseGuide = useCallback(() => {
+    setGuideVisible(false);
+    markGuideSeen();
+  }, [markGuideSeen]);
+
+  const handleGuideNavigate = useCallback(
+    (target: GuideActionTarget) => {
+      setGuideVisible(false);
+      markGuideSeen();
+      if (target === 'quick') {
+        setActiveTab('quick');
+      } else if (target === 'subscriptions') {
+        setActiveTab('subscriptions');
+      } else if (target === 'dividends') {
+        setActiveTab('dividends');
+      } else if (target === 'siri') {
+        setActiveTab('stats');
+        setOpenImportTrigger((n) => n + 1);
+      } else if (target === 'cloud') {
+        setActiveTab('quick');
+        setOpenCloudTrigger((n) => n + 1);
+      }
+    },
+    [markGuideSeen]
+  );
+
+  // 首次開啟 App 時自動顯示一次「重點功能導覽」
+  useEffect(() => {
+    if (!ready) return;
+    let mounted = true;
+    const checkFirstVisit = async () => {
+      try {
+        const seen =
+          Platform.OS === 'web' && typeof window !== 'undefined'
+            ? window.localStorage.getItem('ql_seen_feature_guide_v1')
+            : await AsyncStorage.getItem('ql_seen_feature_guide_v1');
+        if (mounted && !seen) {
+          setGuideVisible(true);
+        }
+      } catch {
+        // ignore
+      }
+    };
+    void checkFirstVisit();
+    return () => {
+      mounted = false;
+    };
+  }, [ready]);
 
   // Supabase 忘記密碼重設彈窗（點擊重設密碼信連結回來後自動觸發）
   const [recoveryOpen, setRecoveryOpen] = useState(false);
@@ -438,6 +509,8 @@ function MainApp() {
           <QuickAddTab
             dataVersion={dataVersion}
             onDataChanged={handleDataChanged}
+            onOpenGuide={() => setGuideVisible(true)}
+            openCloudTrigger={openCloudTrigger}
           />
         ) : activeTab === 'subscriptions' ? (
           <SubscriptionsTab
@@ -454,6 +527,7 @@ function MainApp() {
             dataVersion={dataVersion}
             onDataChanged={handleDataChanged}
             onSimulateDeepLink={handleIncomingUrl}
+            openImportTrigger={openImportTrigger}
           />
         )}
       </View>
@@ -501,6 +575,13 @@ function MainApp() {
         })}
       </View>
       </View>
+
+      {/* 重點功能導覽彈窗 */}
+      <FeatureGuideModal
+        visible={guideVisible}
+        onClose={handleCloseGuide}
+        onNavigateTarget={handleGuideNavigate}
+      />
 
       {/* 忘記密碼：重設新密碼彈窗 */}
       <Modal
