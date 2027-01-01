@@ -23,6 +23,7 @@ interface FeatureGuideModalProps {
   onClose: () => void;
   onNavigateTarget: (target: GuideActionTarget) => void;
   canShowInstall?: boolean;
+  isSignedIn?: boolean;
   onPressInstallPwa?: () => void;
 }
 
@@ -33,6 +34,7 @@ interface FeatureItem {
   iconBg: string;
   title: string;
   subtitle: string;
+  bullets?: Array<{ emoji: string; label: string; action: string }>;
   tags: string[];
   cta: string;
   highlight?: boolean;
@@ -44,10 +46,10 @@ const FEATURES: FeatureItem[] = [
     icon: 'flash',
     iconColor: '#0F766E',
     iconBg: '#CCFBF1',
-    title: '① 一句話＆3 秒極速記帳（支援口語補記！）',
+    title: '① 一句話＆3 秒極速記帳',
     subtitle:
-      '打字或口說「7-11 拿鐵 55」、「12月10號牛肉麵 180」、「上週五聚餐 800」，自動拆金額、分類與跨年日期，搭配快捷金額鍵 3 秒搞定。',
-    tags: ['自動分類', '口語補記過去日期', '跨年自動判斷'],
+      '打字或口說「7-11 拿鐵 55」、「12月10號牛肉麵 180」，自動拆金額、分類與跨年日期。',
+    tags: ['自動分類', '口語補記舊帳', '快捷金額鍵'],
     cta: '開始秒記',
   },
   {
@@ -55,11 +57,15 @@ const FEATURES: FeatureItem[] = [
     icon: 'mic',
     iconColor: '#2563EB',
     iconBg: '#DBEAFE',
-    title: '② Siri 語音＆銀行信／Apple Pay 全自動入帳',
-    subtitle:
-      '5 秒一鍵安裝「秒記（Siri 語音）」與「秒記 銀行信（涵蓋 LINE Pay 綁卡、Uber Eats、網購）」兩顆官方捷徑！支援口語補記過去日期與 10 分鐘自動去重，全程零彈窗不跳 Safari。',
-    tags: ['5 秒一鍵安裝', 'LINE Pay 綁卡自動記', '10 分鐘去重'],
-    cta: '去一鍵安裝捷徑',
+    title: '② 3 種免開 App 自動記帳（依習慣挑！）',
+    subtitle: '全部在背景自動入帳＋10 分鐘同金額去重，完全不重複記：',
+    bullets: [
+      { emoji: '💵', label: '現金／忘記補記', action: '喊「嘿 Siri，秒記」（5 秒安裝）' },
+      { emoji: '🛒', label: 'LINE Pay 綁卡／網購', action: '裝「秒記 銀行信」（5 秒安裝）' },
+      { emoji: '💳', label: '超商／全聯嗶手機', action: 'Apple Pay 自動記（附中／英教學）' },
+    ],
+    tags: ['5 秒一鍵安裝', '10 分鐘去重', '中/英 iOS 對照'],
+    cta: '去設定自動記帳',
     highlight: true,
   },
   {
@@ -67,10 +73,10 @@ const FEATURES: FeatureItem[] = [
     icon: 'repeat',
     iconColor: '#4F46E5',
     iconBg: '#E0E7FF',
-    title: '③ 訂閱、房貸寬限期＆定期定額',
+    title: '③ 訂閱、房貸寬限期＆ETF 定投',
     subtitle:
-      '統一管理月費訂閱、房貸／信貸（支援寬限期只還息試算、一鍵轉貸、提前結清）與 ETF 定期定額，每月固定支出清清楚楚。',
-    tags: ['房貸寬限期', '一鍵轉貸', 'ETF 定投追蹤'],
+      '集中管理月費訂閱、各類貸款（寬限期試算、一鍵轉貸、提前結清）與定期定額投資。',
+    tags: ['房貸寬限期', '一鍵轉貸', '定期定額'],
     cta: '看固定計畫',
   },
   {
@@ -78,10 +84,10 @@ const FEATURES: FeatureItem[] = [
     icon: 'trending-up',
     iconColor: '#059669',
     iconBg: '#D1FAE5',
-    title: '④ 台股配息＆實領股利試算',
+    title: '④ 台股配息試算＆報表明細',
     subtitle:
-      '輸入持有股數與每股配息，自動扣除銀行匯費與二代健保（2.11% 門檻），一眼看懂實領金額並一鍵轉記為本月收入。',
-    tags: ['2.11% 二代健保', '匯費試算', '一鍵記收入'],
+      '輸入股數自動扣除匯費與 2.11% 二代健保、一鍵記收入；報表點分類可展開明細並支援載具 CSV。',
+    tags: ['2.11% 二代健保', '分類展開明細', '載具 CSV'],
     cta: '試算股息',
   },
   {
@@ -91,8 +97,8 @@ const FEATURES: FeatureItem[] = [
     iconBg: '#E0F2FE',
     title: '⑤ 離線秒記＋跨手機雲端同步',
     subtitle:
-      '免註冊即可完全離線使用；登入雲端帳號後資料獨立加密隔離，換手機一鍵還原，且自動同步 Siri 與 Apple Pay 背景入帳。',
-    tags: ['免登入可用', '跨裝置還原', '專屬獨立隔離'],
+      '免登入也能離線用；登入後資料獨立隔離不外洩。喊完 Siri 或想抓新版，點首頁右上角 🔄 即可同步！',
+    tags: ['免登入可用', '點 🔄 立即同步', '獨立加密隔離'],
     cta: '登入／查看雲端',
   },
 ];
@@ -102,12 +108,15 @@ export const FeatureGuideModal: React.FC<FeatureGuideModalProps> = ({
   onClose,
   onNavigateTarget,
   canShowInstall = false,
+  isSignedIn = false,
   onPressInstallPwa,
 }) => {
   const handleSelect = (target: GuideActionTarget) => {
     Haptics.selectionAsync();
     onNavigateTarget(target);
   };
+
+  const pwaDone = !canShowInstall;
 
   return (
     <Modal
@@ -137,7 +146,7 @@ export const FeatureGuideModal: React.FC<FeatureGuideModalProps> = ({
           </View>
           <Text style={styles.heroTitle}>歡迎使用 秒記 QuickLedger</Text>
           <Text style={styles.heroSub}>
-            為台灣日常消費打造的極速記帳工具，這 5 個亮點功能讓你記帳不再半途而廢：
+            照這 3 步快速起手，或直接點下方卡片體驗各項功能：
           </Text>
         </View>
 
@@ -146,30 +155,109 @@ export const FeatureGuideModal: React.FC<FeatureGuideModalProps> = ({
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
         >
-          {canShowInstall && onPressInstallPwa ? (
+          {/* Dynamic 3-Step Quick Start Checklist */}
+          <View style={styles.checklistCard}>
+            <Text style={styles.checklistTitle}>新手 3 步起手式（最順順序）</Text>
+
+            {/* Step 1: Add to Home Screen */}
             <Pressable
               style={({ pressed }) => [
-                styles.installBanner,
-                pressed && { opacity: 0.88 },
+                styles.checkRow,
+                !pwaDone && pressed && { opacity: 0.78 },
               ]}
               onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                onPressInstallPwa();
+                if (!pwaDone && onPressInstallPwa) {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  onPressInstallPwa();
+                }
               }}
+              disabled={pwaDone}
             >
-              <View style={styles.installIconBox}>
-                <Ionicons name="add-circle" size={22} color="#0F172A" />
+              <View
+                style={[styles.checkNum, pwaDone && styles.checkNumDone]}
+              >
+                {pwaDone ? (
+                  <Ionicons name="checkmark" size={13} color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.checkNumText}>1</Text>
+                )}
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.installTitle}>加入手機主畫面（像原生 App 一樣用）</Text>
-                <Text style={styles.installSub}>
-                  點此看 3 秒步驟，放上桌面全螢幕秒開、免找網址！
+                <Text
+                  style={[styles.checkLabel, pwaDone && styles.checkLabelDone]}
+                >
+                  加入手機主畫面（像原生 App 秒開）
                 </Text>
               </View>
-              <Ionicons name="chevron-forward" size={18} color="#0F172A" />
+              {pwaDone ? (
+                <Text style={styles.checkDoneBadge}>已完成</Text>
+              ) : (
+                <View style={styles.checkActionPill}>
+                  <Text style={styles.checkActionText}>去加入 →</Text>
+                </View>
+              )}
             </Pressable>
-          ) : null}
 
+            {/* Step 2: Sign in Cloud */}
+            <Pressable
+              style={({ pressed }) => [
+                styles.checkRow,
+                pressed && { opacity: 0.78 },
+              ]}
+              onPress={() => handleSelect('cloud')}
+            >
+              <View
+                style={[styles.checkNum, isSignedIn && styles.checkNumDone]}
+              >
+                {isSignedIn ? (
+                  <Ionicons name="checkmark" size={13} color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.checkNumText}>2</Text>
+                )}
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={[
+                    styles.checkLabel,
+                    isSignedIn && styles.checkLabelDone,
+                  ]}
+                >
+                  登入雲端帳號（解鎖同步與自動記帳）
+                </Text>
+              </View>
+              {isSignedIn ? (
+                <Text style={styles.checkDoneBadge}>已連線</Text>
+              ) : (
+                <View style={styles.checkActionPill}>
+                  <Text style={styles.checkActionText}>10 秒註冊 →</Text>
+                </View>
+              )}
+            </Pressable>
+
+            {/* Step 3: Enable Auto Capture */}
+            <Pressable
+              style={({ pressed }) => [
+                styles.checkRow,
+                styles.checkRowLast,
+                pressed && { opacity: 0.78 },
+              ]}
+              onPress={() => handleSelect('siri')}
+            >
+              <View style={styles.checkNum}>
+                <Text style={styles.checkNumText}>3</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.checkLabel}>
+                  挑選 Siri／銀行信／Apple Pay 自動記帳
+                </Text>
+              </View>
+              <View style={styles.checkActionPillPrimary}>
+                <Text style={styles.checkActionTextPrimary}>去設定 →</Text>
+              </View>
+            </Pressable>
+          </View>
+
+          {/* 5 Highlight Feature Cards */}
           {FEATURES.map((item) => (
             <Pressable
               key={item.id}
@@ -203,6 +291,20 @@ export const FeatureGuideModal: React.FC<FeatureGuideModalProps> = ({
                 </View>
               </View>
 
+              {item.bullets ? (
+                <View style={styles.bulletsBox}>
+                  {item.bullets.map((b) => (
+                    <View key={b.label} style={styles.bulletRow}>
+                      <Text style={styles.bulletEmoji}>{b.emoji}</Text>
+                      <Text style={styles.bulletText}>
+                        <Text style={styles.bulletLabel}>{b.label}</Text> →{' '}
+                        {b.action}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+
               <View style={styles.cardFooter}>
                 <View style={styles.tagsWrap}>
                   {item.tags.map((t) => (
@@ -224,7 +326,7 @@ export const FeatureGuideModal: React.FC<FeatureGuideModalProps> = ({
           ))}
 
           <Text style={styles.reopenHint}>
-            隨時可點首頁右上角的「?」按鈕再次打開這份功能導覽。
+            隨時可點首頁右上角「? 導覽」重看，或點「🔄」立即同步與更新。
           </Text>
         </ScrollView>
 
@@ -257,7 +359,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.cardDark,
     paddingHorizontal: 20,
     paddingTop: 20,
-    paddingBottom: 18,
+    paddingBottom: 16,
   },
   headerTopRow: {
     flexDirection: 'row',
@@ -288,15 +390,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   heroTitle: {
-    fontSize: 22,
+    fontSize: 21,
     fontWeight: '800',
     color: '#FFFFFF',
-    marginBottom: 4,
+    marginBottom: 3,
   },
   heroSub: {
-    fontSize: 13,
+    fontSize: 12.5,
     color: '#CBD5E1',
-    lineHeight: 19,
+    lineHeight: 18,
   },
   scroll: {
     flex: 1,
@@ -305,40 +407,89 @@ const styles = StyleSheet.create({
     padding: 16,
     paddingBottom: 24,
   },
-  installBanner: {
+  checklistCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: 18,
+    padding: 14,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#99F6E4',
+    ...Shadows.card,
+  },
+  checklistTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: Colors.primaryDark,
+    marginBottom: 10,
+  },
+  checkRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: '#CCFBF1',
-    borderWidth: 1,
-    borderColor: '#5EEAD4',
-    borderRadius: 16,
-    padding: 12,
-    marginBottom: 12,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Colors.border,
   },
-  installIconBox: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: '#5EEAD4',
+  checkRowLast: {
+    borderBottomWidth: 0,
+    paddingBottom: 2,
+  },
+  checkNum: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: Colors.surfaceMuted,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  installTitle: {
-    fontSize: 13.5,
-    fontWeight: '800',
-    color: '#0F172A',
+  checkNumDone: {
+    backgroundColor: Colors.success,
   },
-  installSub: {
+  checkNumText: {
     fontSize: 11.5,
-    color: '#115E59',
-    marginTop: 1,
+    fontWeight: '800',
+    color: Colors.inkSecondary,
+  },
+  checkLabel: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: Colors.ink,
+  },
+  checkLabelDone: {
+    color: Colors.inkMuted,
+  },
+  checkDoneBadge: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: Colors.success,
+  },
+  checkActionPill: {
+    backgroundColor: Colors.primaryLight,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  checkActionText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: Colors.primaryDark,
+  },
+  checkActionPillPrimary: {
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  checkActionTextPrimary: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   card: {
     backgroundColor: Colors.surface,
     borderRadius: 18,
-    padding: 15,
-    marginBottom: 12,
+    padding: 14,
+    marginBottom: 11,
     borderWidth: 1,
     borderColor: Colors.border,
     ...Shadows.card,
@@ -350,25 +501,25 @@ const styles = StyleSheet.create({
   cardTopRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: 12,
+    gap: 11,
   },
   iconBox: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
+    width: 38,
+    height: 38,
+    borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 2,
+    marginTop: 1,
   },
   titleLine: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     flexWrap: 'wrap',
-    marginBottom: 4,
+    marginBottom: 3,
   },
   cardTitle: {
-    fontSize: 15,
+    fontSize: 14.5,
     fontWeight: '800',
     color: Colors.ink,
   },
@@ -386,14 +537,40 @@ const styles = StyleSheet.create({
   cardSub: {
     fontSize: 12.5,
     color: Colors.inkSecondary,
-    lineHeight: 18,
+    lineHeight: 17.5,
+  },
+  bulletsBox: {
+    marginTop: 9,
+    backgroundColor: '#EFF6FF',
+    borderRadius: 11,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 5,
+  },
+  bulletRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  bulletEmoji: {
+    fontSize: 13,
+  },
+  bulletText: {
+    flex: 1,
+    fontSize: 12,
+    color: Colors.ink,
+    lineHeight: 17,
+  },
+  bulletLabel: {
+    fontWeight: '800',
+    color: '#1E40AF',
   },
   cardFooter: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: 11,
-    paddingTop: 10,
+    marginTop: 10,
+    paddingTop: 9,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: Colors.border,
     gap: 8,
@@ -407,7 +584,7 @@ const styles = StyleSheet.create({
   tagPill: {
     backgroundColor: Colors.surfaceMuted,
     paddingHorizontal: 7,
-    paddingVertical: 3,
+    paddingVertical: 2.5,
     borderRadius: 6,
   },
   tagText: {

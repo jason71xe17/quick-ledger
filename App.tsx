@@ -120,6 +120,7 @@ function MainApp() {
   // 新手 / 重點功能導覽彈窗 & 加入主畫面引導
   const [guideVisible, setGuideVisible] = useState(false);
   const [installModalVisible, setInstallModalVisible] = useState(false);
+  const [isCloudSignedIn, setIsCloudSignedIn] = useState(false);
   const [openImportTrigger, setOpenImportTrigger] = useState(0);
   const [openCloudTrigger, setOpenCloudTrigger] = useState(0);
   const pwaInstall = usePwaInstall();
@@ -235,14 +236,18 @@ function MainApp() {
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
-      if (data.session?.user?.id) {
-        identifyAnalyticsUser(data.session.user.id);
+      const uid = data.session?.user?.id ?? null;
+      setIsCloudSignedIn(Boolean(uid));
+      if (uid) {
+        identifyAnalyticsUser(uid);
       }
     });
     const { data: listener } = supabase.auth.onAuthStateChange(
       (event, session) => {
-        if (session?.user?.id) {
-          identifyAnalyticsUser(session.user.id);
+        const uid = session?.user?.id ?? null;
+        setIsCloudSignedIn(Boolean(uid));
+        if (uid) {
+          identifyAnalyticsUser(uid);
           if (event === 'SIGNED_IN') {
             void runInboxSync();
           }
@@ -605,6 +610,7 @@ function MainApp() {
         onClose={handleCloseGuide}
         onNavigateTarget={handleGuideNavigate}
         canShowInstall={pwaInstall.canShowInstall}
+        isSignedIn={isCloudSignedIn}
         onPressInstallPwa={handlePressInstallPwa}
       />
 
