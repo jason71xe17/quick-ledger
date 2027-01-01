@@ -24,16 +24,20 @@ import {
   setLoanNotificationId,
   toggleLoanActive,
   updateLoan,
+  updateLoanRateSchedule,
 } from '../db/database';
 import { Colors, Shadows, formatCurrency } from '../theme';
-import { Loan, LoanType } from '../types';
+import { Loan, LoanRateChange, LoanType } from '../types';
 import {
   calculateGraceInterestPayment,
   calculateMonthlyAmortization,
   calculatePostGracePayment,
   estimateRemainingMonths,
+  getLoanTermInfo,
+  normalizeLoanRateSchedule,
   splitLoanPayment,
 } from '../utils/finance';
+import { LoanRateScheduleModal } from './LoanRateScheduleModal';
 import {
   cancelScheduledReminder,
   computeReminderDayOfMonth,
@@ -54,6 +58,7 @@ export const LoansSection: React.FC<LoansSectionProps> = ({
   const [modalVisible, setModalVisible] = useState(false);
   const [editingLoan, setEditingLoan] = useState<Loan | null>(null);
   const [lifecycleLoan, setLifecycleLoan] = useState<Loan | null>(null);
+  const [rateModalLoan, setRateModalLoan] = useState<Loan | null>(null);
   const [showArchived, setShowArchived] = useState(false);
 
   // Form fields
@@ -145,7 +150,11 @@ export const LoansSection: React.FC<LoansSectionProps> = ({
     setLoanType(loan.loan_type);
     setPrincipalTotalText(String(Math.round(loan.principal_total)));
     setRemainingPrincipalText(String(Math.round(loan.remaining_principal)));
-    setOriginalTotalMonthsText('');
+    setOriginalTotalMonthsText(
+      loan.total_months && loan.total_months > 0
+        ? String(loan.total_months)
+        : String(loan.remaining_months)
+    );
     setAnnualRateText(String(loan.annual_rate));
     setRemainingMonthsText(String(loan.remaining_months));
     setGraceMonthsText(String(loan.grace_months_remaining ?? 0));
@@ -360,6 +369,12 @@ export const LoansSection: React.FC<LoansSectionProps> = ({
         await cancelScheduledReminder(editingLoan.notification_id);
       }
 
+      const computedTotalMonths = Math.max(
+        Math.round(Number(originalTotalMonthsText) || 0),
+        editingLoan?.total_months ?? 0,
+        months
+      );
+
       if (editingLoan) {
         await updateLoan(editingLoan.id, {
           name,
@@ -368,6 +383,7 @@ export const LoansSection: React.FC<LoansSectionProps> = ({
           remaining_principal: remaining,
           annual_rate: rate,
           monthly_payment: payment,
+          total_months: computedTotalMonths,
           remaining_months: months,
           grace_months_remaining: graceMonths,
           payment_day: day,
@@ -384,6 +400,7 @@ export const LoansSection: React.FC<LoansSectionProps> = ({
           remaining_principal: remaining,
           annual_rate: rate,
           monthly_payment: payment,
+          total_months: computedTotalMonths,
           remaining_months: months,
           grace_months_remaining: graceMonths,
           payment_day: day,
@@ -458,8 +475,36 @@ export const LoansSection: React.FC<LoansSectionProps> = ({
           await Haptics.notificationAsync(
             Haptics.NotificationFeedbackType.Success
           );
+          if (
+            (res.graceEnded || res.rateAdjusted) &&
+            loan.remind_enabled === 1 &&
+            loan.is_active === 1
+          ) {
+            const notif = await scheduleLoanBalanceReminder({
+              loanName: loan.name,
+              monthlyPayment: res.nextMonthlyPayment,
+              paymentDay: loan.payment_day,
+              remindDaysBefore: loan.remind_days_before,
+              previousNotificationId: loan.notification_id,
+            });
+            await setLoanNotificationId(loan.id, notif.notificationId);
+          }
           onDataChanged();
-          if (res.graceEnded) {
+          if (res.rateAdjusted && res.graceEnded) {
+            Alert.alert(
+              '寬限期結束並套用新利率',
+              `「${loan.name}」下期起已自動切換利率為 ${res.nextAnnualRate}% 並進入本息攤還，每月應繳更新為 ${formatCurrency(
+                res.nextMonthlyPayment
+              )} / 月。`
+            );
+          } else if (res.rateAdjusted) {
+            Alert.alert(
+              '機動利率已自動生效',
+              `「${loan.name}」下期起已依排程調整利率為 ${res.nextAnnualRate}%，並自動重算每月應繳金額為 ${formatCurrency(
+                res.nextMonthlyPayment
+              )} / 月。`
+            );
+          } else if (res.graceEnded) {
             Alert.alert(
               '寬限期已結束',
               `已自動為「${loan.name}」將下個月起應繳金額更新為本息平均攤還 ${formatCurrency(
@@ -470,6 +515,45 @@ export const LoansSection: React.FC<LoansSectionProps> = ({
         },
       },
     ]);
+  };
+
+  const handleSaveRateSchedule = async (payload: {
+    loanId: number;
+    totalMonths: number;
+    rateSchedule: LoanRateChange[];
+    applyImmediateRate: boolean;
+    immediateRate: number;
+    immediatePayment: number;
+  }) => {
+    const target = loans.find((l) => l.id === payload.loanId);
+    await updateLoanRateSchedule(payload.loanId, {
+      total_months: payload.totalMonths,
+      rate_schedule: payload.rateSchedule,
+      annual_rate: payload.applyImmediateRate
+        ? payload.immediateRate
+        : undefined,
+      monthly_payment: payload.applyImmediateRate
+        ? payload.immediatePayment
+        : undefined,
+    });
+
+    if (
+      payload.applyImmediateRate &&
+      target &&
+      target.remind_enabled === 1 &&
+      target.is_active === 1
+    ) {
+      const notif = await scheduleLoanBalanceReminder({
+        loanName: target.name,
+        monthlyPayment: payload.immediatePayment,
+        paymentDay: target.payment_day,
+        remindDaysBefore: target.remind_days_before,
+        previousNotificationId: target.notification_id,
+      });
+      await setLoanNotificationId(target.id, notif.notificationId);
+    }
+
+    onDataChanged();
   };
 
   const handlePayOffLoan = async (loan: Loan) => {
@@ -584,6 +668,11 @@ export const LoansSection: React.FC<LoansSectionProps> = ({
                 )
               : 0;
           const graceMonths = Math.max(0, loan.grace_months_remaining ?? 0);
+          const { totalMonths, nextTerm } = getLoanTermInfo(loan);
+          const rateSchedule = normalizeLoanRateSchedule(loan.rate_schedule);
+          const nextUpcomingRateRule = rateSchedule.find(
+            (r) => r.start_term > nextTerm
+          );
           const split = splitLoanPayment(
             loan.remaining_principal,
             loan.annual_rate,
@@ -636,8 +725,10 @@ export const LoansSection: React.FC<LoansSectionProps> = ({
                       ) : null}
                     </View>
                     <Text style={styles.loanMeta}>
-                      每月 {loan.payment_day} 號扣款 · 利率 {loan.annual_rate}% · 剩{' '}
-                      {loan.remaining_months} 期
+                      每月 {loan.payment_day} 號扣款 · 利率 {loan.annual_rate}% ·{' '}
+                      {totalMonths > loan.remaining_months
+                        ? `第 ${nextTerm}/${totalMonths} 期（剩 ${loan.remaining_months} 期）`
+                        : `剩 ${loan.remaining_months} 期`}
                     </Text>
                     {loan.remind_enabled === 1 && isActive ? (
                       <View style={styles.remindRow}>
@@ -700,6 +791,46 @@ export const LoansSection: React.FC<LoansSectionProps> = ({
                     />
                   </View>
                 </View>
+
+                {/* Adjustable Rate Schedule Entry Bar */}
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.rateScheduleBar,
+                    rateSchedule.length > 0 && styles.rateScheduleBarActive,
+                    pressed && { opacity: 0.78 },
+                  ]}
+                  onPress={() => {
+                    Haptics.selectionAsync();
+                    setRateModalLoan(loan);
+                  }}
+                >
+                  <Ionicons
+                    name="trending-up-outline"
+                    size={14}
+                    color={
+                      rateSchedule.length > 0 ? '#B45309' : Colors.primaryDark
+                    }
+                  />
+                  <Text
+                    style={[
+                      styles.rateScheduleBarText,
+                      rateSchedule.length > 0 &&
+                        styles.rateScheduleBarTextActive,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {nextUpcomingRateRule
+                      ? `已排 ${rateSchedule.length} 段調息 · 第 ${nextUpcomingRateRule.start_term} 期起 ${nextUpcomingRateRule.annual_rate}%`
+                      : rateSchedule.length > 0
+                        ? `已設 ${rateSchedule.length} 段機動利率（點此管理／試算）`
+                        : '機動利率（升降息）分期調整與本息試算'}
+                  </Text>
+                  <Ionicons
+                    name="chevron-forward"
+                    size={14}
+                    color={rateSchedule.length > 0 ? '#B45309' : Colors.inkMuted}
+                  />
+                </Pressable>
 
                 <View style={styles.actionsRow}>
                   <View style={styles.leftActionGroup}>
@@ -877,6 +1008,13 @@ export const LoansSection: React.FC<LoansSectionProps> = ({
             : null}
         </View>
       ) : null}
+
+      {/* Adjustable Rate Schedule & Multi-stage Amortization Modal */}
+      <LoanRateScheduleModal
+        loan={rateModalLoan}
+        onClose={() => setRateModalLoan(null)}
+        onSave={handleSaveRateSchedule}
+      />
 
       {/* Lifecycle Action Modal: Refinance or Pay Off */}
       <Modal
@@ -1572,6 +1710,31 @@ const styles = StyleSheet.create({
   progressFill: {
     height: '100%',
     borderRadius: 4,
+  },
+  rateScheduleBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: Colors.surfaceMuted,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginBottom: 10,
+  },
+  rateScheduleBarActive: {
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+  },
+  rateScheduleBarText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.inkSecondary,
+  },
+  rateScheduleBarTextActive: {
+    color: '#B45309',
+    fontWeight: '700',
   },
   actionsRow: {
     flexDirection: 'row',

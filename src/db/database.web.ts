@@ -11,6 +11,7 @@ import {
   FixedIncomeStatus,
   FixedIncomeType,
   Loan,
+  LoanRateChange,
   LoanStatus,
   LoanType,
   StockDividend,
@@ -26,7 +27,11 @@ import {
 } from '../utils/date';
 import {
   calculateDividendPayout,
+  calculateGraceInterestPayment,
+  calculateMonthlyAmortization,
   calculatePostGracePayment,
+  getLoanTermInfo,
+  normalizeLoanRateSchedule,
   splitLoanPayment,
 } from '../utils/finance';
 import { isGenericNote } from '../utils/notificationParser';
@@ -75,8 +80,10 @@ export interface QuickLedgerBackupPayload {
       remaining_principal: number;
       annual_rate: number;
       monthly_payment: number;
+      total_months?: number;
       remaining_months: number;
       grace_months_remaining?: number;
+      rate_schedule?: LoanRateChange[];
       payment_day: number;
       remind_days_before: number;
       remind_enabled: number;
@@ -558,6 +565,8 @@ export async function getAllLoans(): Promise<Loan[]> {
   return [...store.loans]
     .map((l) => ({
       ...l,
+      total_months: Math.max(l.total_months || 0, l.remaining_months || 0),
+      rate_schedule: normalizeLoanRateSchedule(l.rate_schedule),
       status: l.status ?? (l.is_active === 1 ? 'active' : 'paused'),
       ended_at: l.ended_at ?? '',
     }))
@@ -571,8 +580,10 @@ export async function addLoan(input: {
   remaining_principal: number;
   annual_rate: number;
   monthly_payment: number;
+  total_months?: number;
   remaining_months: number;
   grace_months_remaining: number;
+  rate_schedule?: LoanRateChange[];
   payment_day: number;
   remind_days_before: number;
   remind_enabled: boolean;
@@ -589,8 +600,13 @@ export async function addLoan(input: {
     remaining_principal: input.remaining_principal,
     annual_rate: input.annual_rate,
     monthly_payment: input.monthly_payment,
+    total_months: Math.max(
+      Math.round(input.total_months || 0),
+      Math.round(input.remaining_months || 1)
+    ),
     remaining_months: input.remaining_months,
     grace_months_remaining: Math.max(0, Math.round(input.grace_months_remaining)),
+    rate_schedule: normalizeLoanRateSchedule(input.rate_schedule),
     payment_day: input.payment_day,
     remind_days_before: input.remind_days_before,
     remind_enabled: input.remind_enabled ? 1 : 0,
@@ -613,8 +629,10 @@ export async function updateLoan(
     remaining_principal: number;
     annual_rate: number;
     monthly_payment: number;
+    total_months?: number;
     remaining_months: number;
     grace_months_remaining: number;
+    rate_schedule?: LoanRateChange[];
     payment_day: number;
     remind_days_before: number;
     remind_enabled: boolean;
@@ -631,16 +649,45 @@ export async function updateLoan(
     loan.remaining_principal = input.remaining_principal;
     loan.annual_rate = input.annual_rate;
     loan.monthly_payment = input.monthly_payment;
+    loan.total_months = Math.max(
+      Math.round(input.total_months || loan.total_months || 0),
+      Math.round(input.remaining_months || 1)
+    );
     loan.remaining_months = input.remaining_months;
     loan.grace_months_remaining = Math.max(
       0,
       Math.round(input.grace_months_remaining)
     );
+    if (input.rate_schedule !== undefined) {
+      loan.rate_schedule = normalizeLoanRateSchedule(input.rate_schedule);
+    }
     loan.payment_day = input.payment_day;
     loan.remind_days_before = input.remind_days_before;
     loan.remind_enabled = input.remind_enabled ? 1 : 0;
     loan.notification_id = input.notification_id ?? null;
     loan.note = input.note.trim();
+    writeStore(store);
+  }
+}
+
+export async function updateLoanRateSchedule(
+  id: number,
+  input: {
+    total_months: number;
+    rate_schedule: LoanRateChange[];
+    annual_rate?: number;
+    monthly_payment?: number;
+  }
+): Promise<void> {
+  const store = readStore();
+  const loan = store.loans.find((l) => l.id === id);
+  if (loan) {
+    loan.total_months = Math.max(1, Math.round(input.total_months));
+    loan.rate_schedule = normalizeLoanRateSchedule(input.rate_schedule);
+    if (input.annual_rate !== undefined && input.monthly_payment !== undefined) {
+      loan.annual_rate = input.annual_rate;
+      loan.monthly_payment = Math.round(input.monthly_payment);
+    }
     writeStore(store);
   }
 }
@@ -698,6 +745,8 @@ export async function logLoanPayment(loan: Loan): Promise<{
   interestPart: number;
   nextPrincipal: number;
   graceEnded: boolean;
+  rateAdjusted: boolean;
+  nextAnnualRate: number;
   nextMonthlyPayment: number;
 }> {
   const store = readStore();
@@ -711,9 +760,33 @@ export async function logLoanPayment(loan: Loan): Promise<{
   const nextMonths = Math.max(0, loan.remaining_months - 1);
   const nextGrace = Math.max(0, currentGrace - 1);
   const graceEnded = currentGrace === 1 && nextGrace === 0 && nextMonths > 0;
-  const nextMonthlyPayment = graceEnded
-    ? calculatePostGracePayment(split.nextPrincipal, loan.annual_rate, nextMonths, 0)
-    : loan.monthly_payment;
+
+  const { totalMonths } = getLoanTermInfo(loan);
+  const upcomingTerm = totalMonths - nextMonths + 1;
+  const schedule = normalizeLoanRateSchedule(loan.rate_schedule);
+  const matchingRule =
+    nextMonths > 0
+      ? schedule.find((r) => r.start_term === upcomingTerm)
+      : undefined;
+
+  const rateAdjusted =
+    matchingRule !== undefined &&
+    Math.abs(matchingRule.annual_rate - loan.annual_rate) > 1e-6;
+  const nextAnnualRate = matchingRule
+    ? matchingRule.annual_rate
+    : loan.annual_rate;
+
+  let nextMonthlyPayment = loan.monthly_payment;
+  if (nextMonths > 0 && (graceEnded || rateAdjusted)) {
+    nextMonthlyPayment =
+      nextGrace > 0
+        ? calculateGraceInterestPayment(split.nextPrincipal, nextAnnualRate)
+        : calculateMonthlyAmortization(
+            split.nextPrincipal,
+            nextAnnualRate,
+            nextMonths
+          );
+  }
 
   const noteText =
     currentGrace > 0
@@ -736,10 +809,17 @@ export async function logLoanPayment(loan: Loan): Promise<{
     target.remaining_principal = split.nextPrincipal;
     target.remaining_months = nextMonths;
     target.grace_months_remaining = nextGrace;
+    target.annual_rate = nextAnnualRate;
     target.monthly_payment = nextMonthlyPayment;
   }
   writeStore(store);
-  return { ...split, graceEnded, nextMonthlyPayment };
+  return {
+    ...split,
+    graceEnded,
+    rateAdjusted,
+    nextAnnualRate,
+    nextMonthlyPayment,
+  };
 }
 
 export async function getMonthlyLoanTotal(): Promise<number> {
@@ -1307,8 +1387,10 @@ export async function exportFullBackupPayload(): Promise<QuickLedgerBackupPayloa
         remaining_principal: l.remaining_principal,
         annual_rate: l.annual_rate,
         monthly_payment: l.monthly_payment,
+        total_months: Math.max(l.total_months || 0, l.remaining_months || 0),
         remaining_months: l.remaining_months,
         grace_months_remaining: l.grace_months_remaining ?? 0,
+        rate_schedule: normalizeLoanRateSchedule(l.rate_schedule),
         payment_day: l.payment_day,
         remind_days_before: l.remind_days_before ?? 3,
         remind_enabled: l.remind_enabled ?? 1,
@@ -1410,8 +1492,10 @@ export async function restoreFullBackupPayload(
       remaining_principal: l.remaining_principal,
       annual_rate: l.annual_rate ?? 0,
       monthly_payment: l.monthly_payment,
+      total_months: Math.max(l.total_months ?? 0, l.remaining_months ?? 12),
       remaining_months: l.remaining_months ?? 12,
       grace_months_remaining: l.grace_months_remaining ?? 0,
+      rate_schedule: normalizeLoanRateSchedule(l.rate_schedule),
       payment_day: l.payment_day ?? 15,
       remind_days_before: l.remind_days_before ?? 3,
       remind_enabled: l.remind_enabled ?? 1,

@@ -89,6 +89,13 @@ export interface SubscriptionPreset {
   category: string;
 }
 
+export interface LoanRateChange {
+  id: string;
+  start_term: number; // 第幾期開始套用新利率（1-based）
+  annual_rate: number; // 新年利率 (%)
+  note?: string; // 備註，例如「央行升息半碼」「新青安補貼結束」
+}
+
 export interface Loan {
   id: number;
   name: string;
@@ -97,8 +104,10 @@ export interface Loan {
   remaining_principal: number;
   annual_rate: number; // %
   monthly_payment: number;
+  total_months: number; // 原貸款總期數（月）
   remaining_months: number;
   grace_months_remaining: number; // 剩餘寬限期 (月，0 = 無寬限期 / 已結束)
+  rate_schedule: LoanRateChange[]; // 多段機動利率調整排程
   payment_day: number; // 1~31
   remind_days_before: number; // 扣款前 N 天提醒 (0 = 當天)
   remind_enabled: number; // 1 = 開啟通知, 0 = 關閉

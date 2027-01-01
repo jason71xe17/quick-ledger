@@ -12,6 +12,7 @@ import {
   FixedIncomeStatus,
   FixedIncomeType,
   Loan,
+  LoanRateChange,
   LoanStatus,
   LoanType,
   StockDividend,
@@ -27,7 +28,11 @@ import {
 } from '../utils/date';
 import {
   calculateDividendPayout,
+  calculateGraceInterestPayment,
+  calculateMonthlyAmortization,
   calculatePostGracePayment,
+  getLoanTermInfo,
+  normalizeLoanRateSchedule,
   splitLoanPayment,
 } from '../utils/finance';
 import { isGenericNote } from '../utils/notificationParser';
@@ -91,8 +96,10 @@ export async function initDatabase(): Promise<void> {
       remaining_principal REAL NOT NULL,
       annual_rate REAL NOT NULL DEFAULT 2.1,
       monthly_payment REAL NOT NULL,
+      total_months INTEGER NOT NULL DEFAULT 0,
       remaining_months INTEGER NOT NULL DEFAULT 12,
       grace_months_remaining INTEGER NOT NULL DEFAULT 0,
+      rate_schedule TEXT NOT NULL DEFAULT '[]',
       payment_day INTEGER NOT NULL DEFAULT 15,
       remind_days_before INTEGER NOT NULL DEFAULT 3,
       remind_enabled INTEGER NOT NULL DEFAULT 1,
@@ -209,6 +216,19 @@ export async function initDatabase(): Promise<void> {
   }
   if (!loanCols.some((c) => c.name === 'ended_at')) {
     await db.execAsync(`ALTER TABLE loans ADD COLUMN ended_at TEXT DEFAULT '';`);
+  }
+  if (!loanCols.some((c) => c.name === 'total_months')) {
+    await db.execAsync(
+      `ALTER TABLE loans ADD COLUMN total_months INTEGER NOT NULL DEFAULT 0;`
+    );
+    await db.execAsync(
+      `UPDATE loans SET total_months = remaining_months WHERE total_months <= 0;`
+    );
+  }
+  if (!loanCols.some((c) => c.name === 'rate_schedule')) {
+    await db.execAsync(
+      `ALTER TABLE loans ADD COLUMN rate_schedule TEXT NOT NULL DEFAULT '[]';`
+    );
   }
 
   // 相容升級 dca_plans：補上 status 與 ended_at
@@ -675,10 +695,15 @@ export async function getMonthlySubscriptionEquivalent(): Promise<number> {
 
 export async function getAllLoans(): Promise<Loan[]> {
   const db = await getDatabase();
-  return db.getAllAsync<Loan>(
+  const rows = await db.getAllAsync<
+    Omit<Loan, 'rate_schedule'> & { rate_schedule?: string | null }
+  >(
     `SELECT id, name, loan_type, principal_total, remaining_principal,
-            annual_rate, monthly_payment, remaining_months,
+            annual_rate, monthly_payment,
+            CASE WHEN COALESCE(total_months, 0) >= remaining_months THEN total_months ELSE remaining_months END AS total_months,
+            remaining_months,
             COALESCE(grace_months_remaining, 0) AS grace_months_remaining,
+            COALESCE(rate_schedule, '[]') AS rate_schedule,
             payment_day, remind_days_before, remind_enabled, notification_id,
             is_active,
             COALESCE(status, CASE WHEN is_active = 1 THEN 'active' ELSE 'paused' END) AS status,
@@ -687,6 +712,11 @@ export async function getAllLoans(): Promise<Loan[]> {
      FROM loans
      ORDER BY is_active DESC, payment_day ASC, id DESC`
   );
+  return rows.map((row) => ({
+    ...row,
+    total_months: Math.max(row.total_months || 0, row.remaining_months || 0),
+    rate_schedule: normalizeLoanRateSchedule(row.rate_schedule),
+  }));
 }
 
 export async function addLoan(input: {
@@ -696,8 +726,10 @@ export async function addLoan(input: {
   remaining_principal: number;
   annual_rate: number;
   monthly_payment: number;
+  total_months?: number;
   remaining_months: number;
   grace_months_remaining: number;
+  rate_schedule?: LoanRateChange[];
   payment_day: number;
   remind_days_before: number;
   remind_enabled: boolean;
@@ -705,20 +737,30 @@ export async function addLoan(input: {
   note?: string;
 }): Promise<number> {
   const db = await getDatabase();
+  const totalMonths = Math.max(
+    Math.round(input.total_months || 0),
+    Math.round(input.remaining_months || 1)
+  );
+  const scheduleJson = JSON.stringify(
+    normalizeLoanRateSchedule(input.rate_schedule)
+  );
   const result = await db.runAsync(
     `INSERT INTO loans (
        name, loan_type, principal_total, remaining_principal,
-       annual_rate, monthly_payment, remaining_months, grace_months_remaining, payment_day,
+       annual_rate, monthly_payment, total_months, remaining_months,
+       grace_months_remaining, rate_schedule, payment_day,
        remind_days_before, remind_enabled, notification_id, is_active, note
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
     input.name.trim(),
     input.loan_type,
     input.principal_total,
     input.remaining_principal,
     input.annual_rate,
     input.monthly_payment,
+    totalMonths,
     input.remaining_months,
     Math.max(0, Math.round(input.grace_months_remaining)),
+    scheduleJson,
     input.payment_day,
     input.remind_days_before,
     input.remind_enabled ? 1 : 0,
@@ -737,8 +779,10 @@ export async function updateLoan(
     remaining_principal: number;
     annual_rate: number;
     monthly_payment: number;
+    total_months?: number;
     remaining_months: number;
     grace_months_remaining: number;
+    rate_schedule?: LoanRateChange[];
     payment_day: number;
     remind_days_before: number;
     remind_enabled: boolean;
@@ -747,28 +791,98 @@ export async function updateLoan(
   }
 ): Promise<void> {
   const db = await getDatabase();
-  await db.runAsync(
-    `UPDATE loans
-     SET name = ?, loan_type = ?, principal_total = ?, remaining_principal = ?,
-         annual_rate = ?, monthly_payment = ?, remaining_months = ?,
-         grace_months_remaining = ?, payment_day = ?,
-         remind_days_before = ?, remind_enabled = ?, notification_id = ?, note = ?
-     WHERE id = ?`,
-    input.name.trim(),
-    input.loan_type,
-    input.principal_total,
-    input.remaining_principal,
-    input.annual_rate,
-    input.monthly_payment,
-    input.remaining_months,
-    Math.max(0, Math.round(input.grace_months_remaining)),
-    input.payment_day,
-    input.remind_days_before,
-    input.remind_enabled ? 1 : 0,
-    input.notification_id ?? null,
-    input.note.trim(),
-    id
+  const totalMonths = Math.max(
+    Math.round(input.total_months || 0),
+    Math.round(input.remaining_months || 1)
   );
+  if (input.rate_schedule !== undefined) {
+    const scheduleJson = JSON.stringify(
+      normalizeLoanRateSchedule(input.rate_schedule)
+    );
+    await db.runAsync(
+      `UPDATE loans
+       SET name = ?, loan_type = ?, principal_total = ?, remaining_principal = ?,
+           annual_rate = ?, monthly_payment = ?, total_months = ?, remaining_months = ?,
+           grace_months_remaining = ?, rate_schedule = ?, payment_day = ?,
+           remind_days_before = ?, remind_enabled = ?, notification_id = ?, note = ?
+       WHERE id = ?`,
+      input.name.trim(),
+      input.loan_type,
+      input.principal_total,
+      input.remaining_principal,
+      input.annual_rate,
+      input.monthly_payment,
+      totalMonths,
+      input.remaining_months,
+      Math.max(0, Math.round(input.grace_months_remaining)),
+      scheduleJson,
+      input.payment_day,
+      input.remind_days_before,
+      input.remind_enabled ? 1 : 0,
+      input.notification_id ?? null,
+      input.note.trim(),
+      id
+    );
+  } else {
+    await db.runAsync(
+      `UPDATE loans
+       SET name = ?, loan_type = ?, principal_total = ?, remaining_principal = ?,
+           annual_rate = ?, monthly_payment = ?, total_months = ?, remaining_months = ?,
+           grace_months_remaining = ?, payment_day = ?,
+           remind_days_before = ?, remind_enabled = ?, notification_id = ?, note = ?
+       WHERE id = ?`,
+      input.name.trim(),
+      input.loan_type,
+      input.principal_total,
+      input.remaining_principal,
+      input.annual_rate,
+      input.monthly_payment,
+      totalMonths,
+      input.remaining_months,
+      Math.max(0, Math.round(input.grace_months_remaining)),
+      input.payment_day,
+      input.remind_days_before,
+      input.remind_enabled ? 1 : 0,
+      input.notification_id ?? null,
+      input.note.trim(),
+      id
+    );
+  }
+}
+
+export async function updateLoanRateSchedule(
+  id: number,
+  input: {
+    total_months: number;
+    rate_schedule: LoanRateChange[];
+    annual_rate?: number;
+    monthly_payment?: number;
+  }
+): Promise<void> {
+  const db = await getDatabase();
+  const normalized = normalizeLoanRateSchedule(input.rate_schedule);
+  const scheduleJson = JSON.stringify(normalized);
+  if (input.annual_rate !== undefined && input.monthly_payment !== undefined) {
+    await db.runAsync(
+      `UPDATE loans
+       SET total_months = ?, rate_schedule = ?, annual_rate = ?, monthly_payment = ?
+       WHERE id = ?`,
+      Math.max(1, Math.round(input.total_months)),
+      scheduleJson,
+      input.annual_rate,
+      Math.round(input.monthly_payment),
+      id
+    );
+  } else {
+    await db.runAsync(
+      `UPDATE loans
+       SET total_months = ?, rate_schedule = ?
+       WHERE id = ?`,
+      Math.max(1, Math.round(input.total_months)),
+      scheduleJson,
+      id
+    );
+  }
 }
 
 export async function setLoanNotificationId(
@@ -829,6 +943,8 @@ export async function logLoanPayment(loan: Loan): Promise<{
   interestPart: number;
   nextPrincipal: number;
   graceEnded: boolean;
+  rateAdjusted: boolean;
+  nextAnnualRate: number;
   nextMonthlyPayment: number;
 }> {
   const db = await getDatabase();
@@ -842,14 +958,34 @@ export async function logLoanPayment(loan: Loan): Promise<{
   const nextMonths = Math.max(0, loan.remaining_months - 1);
   const nextGrace = Math.max(0, currentGrace - 1);
   const graceEnded = currentGrace === 1 && nextGrace === 0 && nextMonths > 0;
-  const nextMonthlyPayment = graceEnded
-    ? calculatePostGracePayment(
-        split.nextPrincipal,
-        loan.annual_rate,
-        nextMonths,
-        0
-      )
-    : loan.monthly_payment;
+
+  // 檢查下一期是否命中多段機動利率排程
+  const { totalMonths } = getLoanTermInfo(loan);
+  const upcomingTerm = totalMonths - nextMonths + 1;
+  const schedule = normalizeLoanRateSchedule(loan.rate_schedule);
+  const matchingRule =
+    nextMonths > 0
+      ? schedule.find((r) => r.start_term === upcomingTerm)
+      : undefined;
+
+  const rateAdjusted =
+    matchingRule !== undefined &&
+    Math.abs(matchingRule.annual_rate - loan.annual_rate) > 1e-6;
+  const nextAnnualRate = matchingRule
+    ? matchingRule.annual_rate
+    : loan.annual_rate;
+
+  let nextMonthlyPayment = loan.monthly_payment;
+  if (nextMonths > 0 && (graceEnded || rateAdjusted)) {
+    nextMonthlyPayment =
+      nextGrace > 0
+        ? calculateGraceInterestPayment(split.nextPrincipal, nextAnnualRate)
+        : calculateMonthlyAmortization(
+            split.nextPrincipal,
+            nextAnnualRate,
+            nextMonths
+          );
+  }
 
   const noteText =
     currentGrace > 0
@@ -869,17 +1005,25 @@ export async function logLoanPayment(loan: Loan): Promise<{
        SET remaining_principal = ?,
            remaining_months = ?,
            grace_months_remaining = ?,
+           annual_rate = ?,
            monthly_payment = ?
        WHERE id = ?`,
       split.nextPrincipal,
       nextMonths,
       nextGrace,
+      nextAnnualRate,
       nextMonthlyPayment,
       loan.id
     );
   });
 
-  return { ...split, graceEnded, nextMonthlyPayment };
+  return {
+    ...split,
+    graceEnded,
+    rateAdjusted,
+    nextAnnualRate,
+    nextMonthlyPayment,
+  };
 }
 
 export async function getMonthlyLoanTotal(): Promise<number> {
@@ -1491,8 +1635,10 @@ export interface QuickLedgerBackupPayload {
       remaining_principal: number;
       annual_rate: number;
       monthly_payment: number;
+      total_months?: number;
       remaining_months: number;
       grace_months_remaining?: number;
+      rate_schedule?: LoanRateChange[];
       payment_day: number;
       remind_days_before: number;
       remind_enabled: number;
@@ -1591,8 +1737,10 @@ export async function exportFullBackupPayload(): Promise<QuickLedgerBackupPayloa
         remaining_principal: number;
         annual_rate: number;
         monthly_payment: number;
+        total_months: number;
         remaining_months: number;
         grace_months_remaining: number;
+        rate_schedule: string;
         payment_day: number;
         remind_days_before: number;
         remind_enabled: number;
@@ -1602,8 +1750,11 @@ export async function exportFullBackupPayload(): Promise<QuickLedgerBackupPayloa
         note: string;
       }>(
         `SELECT name, loan_type, principal_total, remaining_principal, annual_rate,
-                monthly_payment, remaining_months,
+                monthly_payment,
+                CASE WHEN COALESCE(total_months, 0) >= remaining_months THEN total_months ELSE remaining_months END AS total_months,
+                remaining_months,
                 COALESCE(grace_months_remaining, 0) AS grace_months_remaining,
+                COALESCE(rate_schedule, '[]') AS rate_schedule,
                 payment_day,
                 COALESCE(remind_days_before, 3) AS remind_days_before,
                 COALESCE(remind_enabled, 1) AS remind_enabled,
@@ -1691,7 +1842,10 @@ export async function exportFullBackupPayload(): Promise<QuickLedgerBackupPayloa
     data: {
       transactions,
       subscriptions,
-      loans,
+      loans: loans.map((l) => ({
+        ...l,
+        rate_schedule: normalizeLoanRateSchedule(l.rate_schedule),
+      })),
       stock_dividends,
       dca_plans,
       fixed_incomes,
@@ -1759,20 +1913,28 @@ export async function restoreFullBackupPayload(
     }
 
     for (const loan of loans) {
+      const remMonths = loan.remaining_months ?? 12;
+      const totMonths = Math.max(loan.total_months ?? 0, remMonths);
+      const scheduleJson = JSON.stringify(
+        normalizeLoanRateSchedule(loan.rate_schedule)
+      );
       await db.runAsync(
         `INSERT INTO loans (
            name, loan_type, principal_total, remaining_principal, annual_rate,
-           monthly_payment, remaining_months, grace_months_remaining, payment_day,
-           remind_days_before, remind_enabled, notification_id, is_active, status, ended_at, note
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+           monthly_payment, total_months, remaining_months, grace_months_remaining,
+           rate_schedule, payment_day, remind_days_before, remind_enabled,
+           notification_id, is_active, status, ended_at, note
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
         loan.name,
         loan.loan_type || 'mortgage',
         loan.principal_total,
         loan.remaining_principal,
         loan.annual_rate ?? 0,
         loan.monthly_payment,
-        loan.remaining_months ?? 12,
+        totMonths,
+        remMonths,
         loan.grace_months_remaining ?? 0,
+        scheduleJson,
         loan.payment_day ?? 15,
         loan.remind_days_before ?? 3,
         loan.remind_enabled ?? 1,
