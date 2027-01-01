@@ -49,6 +49,9 @@ interface QuickAddTabProps {
   onDataChanged: () => void;
   onOpenGuide: () => void;
   openCloudTrigger?: number;
+  showInstallBanner?: boolean;
+  onPressInstallPwa?: () => void;
+  onDismissInstallBanner?: () => void;
 }
 
 export const QuickAddTab: React.FC<QuickAddTabProps> = ({
@@ -56,6 +59,9 @@ export const QuickAddTab: React.FC<QuickAddTabProps> = ({
   onDataChanged,
   onOpenGuide,
   openCloudTrigger = 0,
+  showInstallBanner = false,
+  onPressInstallPwa,
+  onDismissInstallBanner,
 }) => {
   const [viewMode, setViewMode] = useState<'add' | 'list'>('add');
   const [listFilter, setListFilter] = useState<'all' | 'expense' | 'income'>('all');
@@ -464,6 +470,43 @@ export const QuickAddTab: React.FC<QuickAddTabProps> = ({
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
+        {/* Web-only compact "Add to Home Screen" shortcut banner (auto-hidden once installed as PWA) */}
+        {showInstallBanner && onPressInstallPwa ? (
+          <View style={styles.pwaBanner}>
+            <Pressable
+              style={styles.pwaBannerMain}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                onPressInstallPwa();
+              }}
+            >
+              <Ionicons
+                name="phone-portrait-outline"
+                size={16}
+                color={Colors.primaryDark}
+              />
+              <Text style={styles.pwaBannerText} numberOfLines={1}>
+                加入主畫面，像原生 App 一樣全螢幕秒開
+              </Text>
+              <View style={styles.pwaBannerBtn}>
+                <Text style={styles.pwaBannerBtnText}>加入主畫面</Text>
+              </View>
+            </Pressable>
+            {onDismissInstallBanner ? (
+              <Pressable
+                style={styles.pwaBannerClose}
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  onDismissInstallBanner();
+                }}
+                hitSlop={8}
+              >
+                <Ionicons name="close" size={16} color={Colors.inkMuted} />
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+
         {/* Top Hero Summary */}
         <View style={styles.heroCard}>
           <View style={styles.heroTopRow}>
@@ -1723,6 +1766,45 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '700',
     color: '#E2E8F0',
+  },
+  pwaBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F0FDFA',
+    borderWidth: 1,
+    borderColor: '#99F6E4',
+    borderRadius: 14,
+    paddingLeft: 11,
+    paddingRight: 6,
+    paddingVertical: 8,
+    marginBottom: 10,
+  },
+  pwaBannerMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  pwaBannerText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#115E59',
+  },
+  pwaBannerBtn: {
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  pwaBannerBtnText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  pwaBannerClose: {
+    padding: 5,
+    marginLeft: 2,
   },
   phrasePreviewRow: {
     flexDirection: 'row',

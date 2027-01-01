@@ -26,6 +26,7 @@ import {
   FeatureGuideModal,
   GuideActionTarget,
 } from './src/components/FeatureGuideModal';
+import { InstallPwaModal } from './src/components/InstallPwaModal';
 import { QuickAddTab } from './src/components/QuickAddTab';
 import { StatsTab } from './src/components/StatsTab';
 import { SubscriptionsTab } from './src/components/SubscriptionsTab';
@@ -44,6 +45,7 @@ import {
   syncInboxTransactions,
   updateUserPassword,
 } from './src/utils/cloudSync';
+import { usePwaInstall } from './src/utils/usePwaInstall';
 import { parseNotificationText } from './src/utils/notificationParser';
 import { configureNotificationHandler } from './src/utils/notifications';
 
@@ -115,10 +117,25 @@ function MainApp() {
   const [dataVersion, setDataVersion] = useState(0);
   const [autoBanner, setAutoBanner] = useState<string | null>(null);
 
-  // 新手 / 重點功能導覽彈窗
+  // 新手 / 重點功能導覽彈窗 & 加入主畫面引導
   const [guideVisible, setGuideVisible] = useState(false);
+  const [installModalVisible, setInstallModalVisible] = useState(false);
   const [openImportTrigger, setOpenImportTrigger] = useState(0);
   const [openCloudTrigger, setOpenCloudTrigger] = useState(0);
+  const pwaInstall = usePwaInstall();
+
+  const handlePressInstallPwa = useCallback(async () => {
+    const result = await pwaInstall.triggerInstall();
+    if (result === 'show_guide') {
+      setGuideVisible(false);
+      setInstallModalVisible(true);
+    } else if (result === 'installed') {
+      setGuideVisible(false);
+      setAutoBanner('🎉 已成功加入手機主畫面！');
+      if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+      bannerTimerRef.current = setTimeout(() => setAutoBanner(null), 3500);
+    }
+  }, [pwaInstall]);
 
   const markGuideSeen = useCallback(() => {
     try {
@@ -511,6 +528,11 @@ function MainApp() {
             onDataChanged={handleDataChanged}
             onOpenGuide={() => setGuideVisible(true)}
             openCloudTrigger={openCloudTrigger}
+            showInstallBanner={
+              pwaInstall.canShowInstall && !pwaInstall.bannerDismissed
+            }
+            onPressInstallPwa={handlePressInstallPwa}
+            onDismissInstallBanner={pwaInstall.dismissBanner}
           />
         ) : activeTab === 'subscriptions' ? (
           <SubscriptionsTab
@@ -581,6 +603,16 @@ function MainApp() {
         visible={guideVisible}
         onClose={handleCloseGuide}
         onNavigateTarget={handleGuideNavigate}
+        canShowInstall={pwaInstall.canShowInstall}
+        onPressInstallPwa={handlePressInstallPwa}
+      />
+
+      {/* 加入主畫面教學彈窗（iOS Safari / 未支援原生安裝彈窗時） */}
+      <InstallPwaModal
+        visible={installModalVisible}
+        isIOS={pwaInstall.isIOS}
+        isInAppBrowser={pwaInstall.isInAppBrowser}
+        onClose={() => setInstallModalVisible(false)}
       />
 
       {/* 忘記密碼：重設新密碼彈窗 */}

@@ -22,6 +22,8 @@ interface FeatureGuideModalProps {
   visible: boolean;
   onClose: () => void;
   onNavigateTarget: (target: GuideActionTarget) => void;
+  canShowInstall?: boolean;
+  onPressInstallPwa?: () => void;
 }
 
 interface FeatureItem {
@@ -42,10 +44,10 @@ const FEATURES: FeatureItem[] = [
     icon: 'flash',
     iconColor: '#0F766E',
     iconBg: '#CCFBF1',
-    title: '① 一句話＆3 秒極速記帳',
+    title: '① 一句話＆3 秒極速記帳（支援口語補記！）',
     subtitle:
-      '直接打字或鍵盤口說「7-11 拿鐵 55」、「昨天計程車 230」，自動拆金額、分類與補記日期，搭配快捷金額鍵 3 秒搞定。',
-    tags: ['自動分類', '支援昨天/自訂日期', '收支明細'],
+      '打字或口說「7-11 拿鐵 55」、「12月10號牛肉麵 180」、「上週五聚餐 800」，自動拆金額、分類與跨年日期，搭配快捷金額鍵 3 秒搞定。',
+    tags: ['自動分類', '口語補記過去日期', '跨年自動判斷'],
     cta: '開始秒記',
   },
   {
@@ -53,10 +55,10 @@ const FEATURES: FeatureItem[] = [
     icon: 'mic',
     iconColor: '#2563EB',
     iconBg: '#DBEAFE',
-    title: '② 喊「嘿 Siri，秒記」免開 App 入帳',
+    title: '② 喊「嘿 Siri，秒記」免開 App 語音補記',
     subtitle:
-      '5 秒一鍵安裝官方簽章捷徑！付完現金或 LINE Pay 喊一聲「嘿 Siri，秒記」說出消費就完成；也支援 Apple Pay 零彈窗背景自動記帳。',
-    tags: ['5 秒一鍵安裝', '不跳 Safari', '15 Pro 動作按鈕'],
+      '5 秒一鍵安裝官方簽章捷徑！付完現金／LINE Pay 喊「嘿 Siri，秒記」說出消費（也能說「12月10號買菜 500」補記過去），Siri 會直接唸出確認！亦支援 Apple Pay 零彈窗入帳。',
+    tags: ['5 秒一鍵安裝', '支援說日期補記', '15 Pro 動作按鈕'],
     cta: '去安裝 Siri 捷徑',
     highlight: true,
   },
@@ -99,6 +101,8 @@ export const FeatureGuideModal: React.FC<FeatureGuideModalProps> = ({
   visible,
   onClose,
   onNavigateTarget,
+  canShowInstall = false,
+  onPressInstallPwa,
 }) => {
   const handleSelect = (target: GuideActionTarget) => {
     Haptics.selectionAsync();
@@ -142,6 +146,30 @@ export const FeatureGuideModal: React.FC<FeatureGuideModalProps> = ({
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
         >
+          {canShowInstall && onPressInstallPwa ? (
+            <Pressable
+              style={({ pressed }) => [
+                styles.installBanner,
+                pressed && { opacity: 0.88 },
+              ]}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                onPressInstallPwa();
+              }}
+            >
+              <View style={styles.installIconBox}>
+                <Ionicons name="add-circle" size={22} color="#0F172A" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.installTitle}>加入手機主畫面（像原生 App 一樣用）</Text>
+                <Text style={styles.installSub}>
+                  點此看 3 秒步驟，放上桌面全螢幕秒開、免找網址！
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color="#0F172A" />
+            </Pressable>
+          ) : null}
+
           {FEATURES.map((item) => (
             <Pressable
               key={item.id}
@@ -276,6 +304,35 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: 16,
     paddingBottom: 24,
+  },
+  installBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#CCFBF1',
+    borderWidth: 1,
+    borderColor: '#5EEAD4',
+    borderRadius: 16,
+    padding: 12,
+    marginBottom: 12,
+  },
+  installIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#5EEAD4',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  installTitle: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  installSub: {
+    fontSize: 11.5,
+    color: '#115E59',
+    marginTop: 1,
   },
   card: {
     backgroundColor: Colors.surface,
