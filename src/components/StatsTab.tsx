@@ -541,9 +541,9 @@ export const StatsTab: React.FC<StatsTabProps> = ({
           <Ionicons name="download-outline" size={20} color={Colors.primary} />
         </View>
         <View style={{ flex: 1 }}>
-          <Text style={styles.importEntryTitle}>匯入與自動化設定（進階）</Text>
+          <Text style={styles.importEntryTitle}>Siri 語音記帳與自動匯入</Text>
           <Text style={styles.importEntrySub}>
-            載具 CSV 匯入、銀行簡訊解析、Apple Pay 捷徑設定
+            一鍵安裝「嘿 Siri，秒記」、Apple Pay 零彈窗記帳、載具 CSV
           </Text>
         </View>
         <Ionicons name="chevron-forward" size={18} color={Colors.inkMuted} />

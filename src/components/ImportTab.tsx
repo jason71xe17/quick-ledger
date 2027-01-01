@@ -35,6 +35,9 @@ interface ImportTabProps {
   onSimulateDeepLink: (url: string) => Promise<void>;
 }
 
+const SIRI_SHORTCUT_ICLOUD_URL =
+  'https://www.icloud.com/shortcuts/83cb0277057f4566a7792c7de15ae09e';
+
 const SAMPLE_APPLE_PAY_EVENTS = [
   { merchant: '星巴克 STARBUCKS', amount: 145 },
   { merchant: '統一超商 7-ELEVEN', amount: 89 },
@@ -117,6 +120,18 @@ export const ImportTab: React.FC<ImportTabProps> = ({
     await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     setCopiedSilentKind(kind);
     setTimeout(() => setCopiedSilentKind(null), 2000);
+  };
+
+  const handleInstallSiriShortcut = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    try {
+      await Linking.openURL(SIRI_SHORTCUT_ICLOUD_URL);
+    } catch {
+      Alert.alert(
+        '無法自動開啟捷徑',
+        `請手動用 Safari 開啟安裝連結：\n${SIRI_SHORTCUT_ICLOUD_URL}`
+      );
+    }
   };
 
   const handleTestSilentBackground = async () => {
@@ -362,10 +377,63 @@ export const ImportTab: React.FC<ImportTabProps> = ({
           </View>
         ) : webhookToken ? (
           <>
+            {/* 5-Second One-Tap Siri Shortcut Installer */}
+            <View style={styles.siriBox}>
+              <View style={styles.siriHeaderRow}>
+                <Ionicons name="mic" size={16} color="#5EEAD4" />
+                <Text style={styles.siriBoxTitle}>
+                  「嘿 Siri，秒記」5 秒一鍵安裝（免拉積木！）
+                </Text>
+              </View>
+              <Text style={styles.siriBoxSub}>
+                只要先複製你的專屬網址，再點安裝並貼上即可直接呼叫 Siri 語音記帳（也可綁定 iPhone 15 Pro 側邊動作按鈕）。
+              </Text>
+              <View style={styles.siriBtnStack}>
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.silentCopyBtn,
+                    pressed && { opacity: 0.85 },
+                  ]}
+                  onPress={() => handleCopySilentUrl('voice')}
+                >
+                  <Ionicons
+                    name={
+                      copiedSilentKind === 'voice'
+                        ? 'checkmark-circle'
+                        : 'copy-outline'
+                    }
+                    size={15}
+                    color="#0F172A"
+                  />
+                  <Text style={styles.silentCopyBtnText}>
+                    {copiedSilentKind === 'voice'
+                      ? '已複製！請接著點下方「步驟 ② 安裝」'
+                      : '步驟 ①：複製我的專屬 Siri 網址'}
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.siriInstallBtn,
+                    pressed && { opacity: 0.85 },
+                  ]}
+                  onPress={handleInstallSiriShortcut}
+                >
+                  <Ionicons name="sparkles" size={15} color="#FFFFFF" />
+                  <Text style={styles.siriInstallBtnText}>
+                    步驟 ②：一鍵安裝「秒記」Siri 捷徑（iOS）
+                  </Text>
+                </Pressable>
+              </View>
+              <Text style={styles.siriFootnote}>
+                小提醒：安裝時會跳出提問框，直接「貼上」剛複製的網址即可。若名稱顯示為「秒記 (for Deployment)」，改名為「秒記」就能直接喊「嘿 Siri，秒記」！
+              </Text>
+            </View>
+
             <View style={styles.silentBtnGrid}>
               <Pressable
                 style={({ pressed }) => [
-                  styles.silentCopyBtn,
+                  styles.silentCopyBtnSecondary,
                   pressed && { opacity: 0.85 },
                 ]}
                 onPress={() => handleCopySilentUrl('apple_pay')}
@@ -377,35 +445,12 @@ export const ImportTab: React.FC<ImportTabProps> = ({
                       : 'card-outline'
                   }
                   size={15}
-                  color="#0F172A"
-                />
-                <Text style={styles.silentCopyBtnText}>
-                  {copiedSilentKind === 'apple_pay'
-                    ? '已複製 Apple Pay 網址'
-                    : '複製 Apple Pay 靜默網址'}
-                </Text>
-              </Pressable>
-
-              <Pressable
-                style={({ pressed }) => [
-                  styles.silentCopyBtnSecondary,
-                  pressed && { opacity: 0.85 },
-                ]}
-                onPress={() => handleCopySilentUrl('voice')}
-              >
-                <Ionicons
-                  name={
-                    copiedSilentKind === 'voice'
-                      ? 'checkmark-circle'
-                      : 'mic-outline'
-                  }
-                  size={15}
                   color="#5EEAD4"
                 />
                 <Text style={styles.silentCopyBtnSecText}>
-                  {copiedSilentKind === 'voice'
-                    ? '已複製 Siri／動作按鈕網址'
-                    : '複製 Siri／動作按鈕專用網址（3 步版）'}
+                  {copiedSilentKind === 'apple_pay'
+                    ? '已複製 Apple Pay 靜默網址'
+                    : '複製 Apple Pay 零彈窗靜默網址'}
                 </Text>
               </Pressable>
 
@@ -1235,6 +1280,55 @@ const styles = StyleSheet.create({
   silentBtnGrid: {
     gap: 8,
     marginBottom: 10,
+  },
+  siriBox: {
+    backgroundColor: 'rgba(15, 118, 110, 0.22)',
+    borderRadius: 14,
+    padding: 13,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(94, 234, 212, 0.35)',
+  },
+  siriHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 4,
+  },
+  siriBoxTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    flex: 1,
+  },
+  siriBoxSub: {
+    fontSize: 12,
+    color: '#CBD5E1',
+    lineHeight: 17,
+    marginBottom: 10,
+  },
+  siriBtnStack: {
+    gap: 8,
+  },
+  siriInstallBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#2563EB',
+    paddingVertical: 11,
+    borderRadius: 12,
+  },
+  siriInstallBtnText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  siriFootnote: {
+    fontSize: 11,
+    color: '#94A3B8',
+    lineHeight: 16,
+    marginTop: 8,
   },
   silentCopyBtn: {
     flexDirection: 'row',
