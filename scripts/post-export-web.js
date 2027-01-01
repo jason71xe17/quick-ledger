@@ -106,6 +106,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/_vercel/')) return;
 
   if (request.mode === 'navigate') {
     event.respondWith(
@@ -142,7 +143,7 @@ const vercelConfig = {
   rewrites: [
     {
       source:
-        '/((?!_expo/|fonts/|favicon\\.ico|manifest\\.json|sw\\.js|metadata\\.json).*)',
+        '/((?!_expo/|_vercel/|fonts/|favicon\\.ico|manifest\\.json|sw\\.js|metadata\\.json).*)',
       destination: '/index.html',
     },
   ],
@@ -218,6 +219,14 @@ if (fs.existsSync(indexPath)) {
       });
     }
   </script>
+</body>`
+    );
+  }
+
+  if (!html.includes('/_vercel/insights/script.js')) {
+    html = html.replace(
+      '</body>',
+      `  <script defer src="/_vercel/insights/script.js"></script>
 </body>`
     );
   }
