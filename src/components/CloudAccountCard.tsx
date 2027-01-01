@@ -17,6 +17,7 @@ import {
   fetchCloudLedgerMeta,
   pullLedgerFromCloud,
   pushLedgerToCloud,
+  requestPasswordReset,
   signInWithEmailPassword,
   signOutCloud,
   signUpWithEmailPassword,
@@ -45,8 +46,8 @@ export const CloudAccountCard: React.FC<CloudAccountCardProps> = ({
   const [cloudMeta, setCloudMeta] = useState<CloudLedgerMeta | null>(null);
   const [loading, setLoading] = useState(false);
 
-  // Email + Password Login/SignUp form
-  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
+  // Email + Password Login/SignUp/Reset form
+  const [authMode, setAuthMode] = useState<'login' | 'signup' | 'reset'>('login');
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -94,7 +95,17 @@ export const CloudAccountCard: React.FC<CloudAccountCardProps> = ({
     setLoading(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     try {
-      if (authMode === 'login') {
+      if (authMode === 'reset') {
+        await requestPasswordReset(emailInput);
+        await Haptics.notificationAsync(
+          Haptics.NotificationFeedbackType.Success
+        );
+        Alert.alert(
+          '重設密碼信已寄出',
+          `已寄送重設連結到 ${emailInput.trim()}（若沒看到請檢查垃圾信箱）。點擊信中連結後即可直接設定新密碼！`
+        );
+        setAuthMode('login');
+      } else if (authMode === 'login') {
         await signInWithEmailPassword(emailInput, passwordInput);
         await Haptics.notificationAsync(
           Haptics.NotificationFeedbackType.Success
@@ -117,7 +128,11 @@ export const CloudAccountCard: React.FC<CloudAccountCardProps> = ({
       }
     } catch (err) {
       Alert.alert(
-        authMode === 'login' ? '登入失敗' : '註冊失敗',
+        authMode === 'reset'
+          ? '寄送失敗'
+          : authMode === 'login'
+            ? '登入失敗'
+            : '註冊失敗',
         String(err instanceof Error ? err.message : err)
       );
     } finally {
@@ -295,46 +310,61 @@ export const CloudAccountCard: React.FC<CloudAccountCardProps> = ({
 
       {expandedLogin ? (
         <View style={styles.loginForm}>
-          <View style={styles.modeSwitch}>
-            <Pressable
-              style={[
-                styles.modeBtn,
-                authMode === 'login' && styles.modeBtnActive,
-              ]}
-              onPress={() => {
-                Haptics.selectionAsync();
-                setAuthMode('login');
-              }}
-            >
-              <Text
-                style={[
-                  styles.modeBtnText,
-                  authMode === 'login' && styles.modeBtnTextActive,
-                ]}
+          {authMode === 'reset' ? (
+            <View style={styles.resetHeaderRow}>
+              <Text style={styles.resetTitle}>重設密碼</Text>
+              <Pressable
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  setAuthMode('login');
+                }}
+                hitSlop={8}
               >
-                登入
-              </Text>
-            </Pressable>
-            <Pressable
-              style={[
-                styles.modeBtn,
-                authMode === 'signup' && styles.modeBtnActive,
-              ]}
-              onPress={() => {
-                Haptics.selectionAsync();
-                setAuthMode('signup');
-              }}
-            >
-              <Text
+                <Text style={styles.linkText}>返回登入</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <View style={styles.modeSwitch}>
+              <Pressable
                 style={[
-                  styles.modeBtnText,
-                  authMode === 'signup' && styles.modeBtnTextActive,
+                  styles.modeBtn,
+                  authMode === 'login' && styles.modeBtnActive,
                 ]}
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  setAuthMode('login');
+                }}
               >
-                註冊新帳號
-              </Text>
-            </Pressable>
-          </View>
+                <Text
+                  style={[
+                    styles.modeBtnText,
+                    authMode === 'login' && styles.modeBtnTextActive,
+                  ]}
+                >
+                  登入
+                </Text>
+              </Pressable>
+              <Pressable
+                style={[
+                  styles.modeBtn,
+                  authMode === 'signup' && styles.modeBtnActive,
+                ]}
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  setAuthMode('signup');
+                }}
+              >
+                <Text
+                  style={[
+                    styles.modeBtnText,
+                    authMode === 'signup' && styles.modeBtnTextActive,
+                  ]}
+                >
+                  註冊新帳號
+                </Text>
+              </Pressable>
+            </View>
+          )}
 
           <Text style={styles.fieldLabel}>Email 信箱</Text>
           <TextInput
@@ -348,30 +378,51 @@ export const CloudAccountCard: React.FC<CloudAccountCardProps> = ({
             autoCorrect={false}
           />
 
-          <Text style={styles.fieldLabel}>密碼（至少 6 碼）</Text>
-          <View style={styles.passwordWrap}>
-            <TextInput
-              style={styles.passwordInput}
-              value={passwordInput}
-              onChangeText={setPasswordInput}
-              placeholder="輸入密碼"
-              placeholderTextColor={Colors.inkMuted}
-              secureTextEntry={!showPassword}
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-            <Pressable
-              style={styles.eyeBtn}
-              onPress={() => setShowPassword((v) => !v)}
-              hitSlop={8}
-            >
-              <Ionicons
-                name={showPassword ? 'eye-off-outline' : 'eye-outline'}
-                size={18}
-                color={Colors.inkMuted}
-              />
-            </Pressable>
-          </View>
+          {authMode !== 'reset' ? (
+            <>
+              <View style={styles.passwordLabelRow}>
+                <Text style={styles.fieldLabel}>密碼（至少 6 碼）</Text>
+                {authMode === 'login' ? (
+                  <Pressable
+                    onPress={() => {
+                      Haptics.selectionAsync();
+                      setAuthMode('reset');
+                    }}
+                    hitSlop={8}
+                  >
+                    <Text style={styles.linkText}>忘記密碼？</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+              <View style={styles.passwordWrap}>
+                <TextInput
+                  style={styles.passwordInput}
+                  value={passwordInput}
+                  onChangeText={setPasswordInput}
+                  placeholder="輸入密碼"
+                  placeholderTextColor={Colors.inkMuted}
+                  secureTextEntry={!showPassword}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+                <Pressable
+                  style={styles.eyeBtn}
+                  onPress={() => setShowPassword((v) => !v)}
+                  hitSlop={8}
+                >
+                  <Ionicons
+                    name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                    size={18}
+                    color={Colors.inkMuted}
+                  />
+                </Pressable>
+              </View>
+            </>
+          ) : (
+            <Text style={styles.resetHint}>
+              系統將寄送一封重設密碼連結到您的信箱，點擊連結後即可設定新密碼。
+            </Text>
+          )}
 
           <Pressable
             style={({ pressed }) => [
@@ -388,15 +439,21 @@ export const CloudAccountCard: React.FC<CloudAccountCardProps> = ({
               <>
                 <Ionicons
                   name={
-                    authMode === 'login'
-                      ? 'log-in-outline'
-                      : 'person-add-outline'
+                    authMode === 'reset'
+                      ? 'mail-outline'
+                      : authMode === 'login'
+                        ? 'log-in-outline'
+                        : 'person-add-outline'
                   }
                   size={16}
                   color="#FFFFFF"
                 />
                 <Text style={styles.primaryBtnText}>
-                  {authMode === 'login' ? '登入並連線雲端' : '註冊並連線雲端'}
+                  {authMode === 'reset'
+                    ? '寄送重設密碼信'
+                    : authMode === 'login'
+                      ? '登入並連線雲端'
+                      : '註冊並連線雲端'}
                 </Text>
               </>
             )}
@@ -486,6 +543,34 @@ const styles = StyleSheet.create({
   modeBtnTextActive: {
     color: Colors.primary,
     fontWeight: '700',
+  },
+  resetHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  resetTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: Colors.ink,
+  },
+  resetHint: {
+    fontSize: 12,
+    color: Colors.inkMuted,
+    marginBottom: 12,
+    lineHeight: 18,
+  },
+  passwordLabelRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  linkText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.primary,
+    marginBottom: 6,
   },
   passwordWrap: {
     flexDirection: 'row',

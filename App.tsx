@@ -2,10 +2,12 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Modal,
   Platform,
   Pressable,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -23,9 +25,11 @@ import { StatsTab } from './src/components/StatsTab';
 import { SubscriptionsTab } from './src/components/SubscriptionsTab';
 import { CATEGORY_MAP, getCategoryConfig } from './src/constants/categories';
 import { initDatabase, upsertAutoTransaction } from './src/db/database';
+import { supabase } from './src/lib/supabase';
 import { Colors, Shadows, formatCurrency } from './src/theme';
 import { TabKey } from './src/types';
 import { classifyExpense } from './src/utils/classifier';
+import { updateUserPassword } from './src/utils/cloudSync';
 import { parseNotificationText } from './src/utils/notificationParser';
 import { configureNotificationHandler } from './src/utils/notifications';
 
@@ -96,6 +100,51 @@ function MainApp() {
   const [activeTab, setActiveTab] = useState<TabKey>('quick');
   const [dataVersion, setDataVersion] = useState(0);
   const [autoBanner, setAutoBanner] = useState<string | null>(null);
+
+  // Supabase 忘記密碼重設彈窗（點擊重設密碼信連結回來後自動觸發）
+  const [recoveryOpen, setRecoveryOpen] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showNewPw, setShowNewPw] = useState(false);
+  const [savingPassword, setSavingPassword] = useState(false);
+
+  useEffect(() => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setRecoveryOpen(true);
+      }
+    });
+    return () => {
+      listener.subscription.unsubscribe();
+    };
+  }, []);
+
+  const handleConfirmNewPassword = async () => {
+    if (newPassword.length < 6) {
+      Alert.alert('密碼太短', '新密碼至少需要 6 個字元。');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      Alert.alert('密碼不一致', '兩次輸入的新密碼不同，請重新確認。');
+      return;
+    }
+    setSavingPassword(true);
+    try {
+      await updateUserPassword(newPassword);
+      setRecoveryOpen(false);
+      setNewPassword('');
+      setConfirmPassword('');
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      Alert.alert('密碼已更新', '新密碼設定完成，您現在已登入雲端帳號！');
+    } catch (err) {
+      Alert.alert('更新失敗', String(err instanceof Error ? err.message : err));
+    } finally {
+      setSavingPassword(false);
+    }
+  };
 
   const lastHandledRef = useRef<{ url: string; ts: number }>({ url: '', ts: 0 });
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -364,6 +413,81 @@ function MainApp() {
         })}
       </View>
       </View>
+
+      {/* 忘記密碼：重設新密碼彈窗 */}
+      <Modal
+        visible={recoveryOpen}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setRecoveryOpen(false)}
+      >
+        <View style={styles.recoveryOverlay}>
+          <View style={styles.recoveryCard}>
+            <View style={styles.recoveryHeader}>
+              <Text style={styles.recoveryTitle}>設定新密碼</Text>
+              <Pressable onPress={() => setRecoveryOpen(false)} hitSlop={8}>
+                <Ionicons name="close" size={22} color={Colors.inkSecondary} />
+              </Pressable>
+            </View>
+            <Text style={styles.recoverySubtitle}>
+              驗證成功！請輸入您的新密碼（至少 6 碼）。
+            </Text>
+
+            <View style={styles.recoveryInputWrap}>
+              <TextInput
+                style={styles.recoveryInput}
+                value={newPassword}
+                onChangeText={setNewPassword}
+                placeholder="輸入新密碼"
+                placeholderTextColor={Colors.inkMuted}
+                secureTextEntry={!showNewPw}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+              <Pressable
+                style={styles.recoveryEye}
+                onPress={() => setShowNewPw((v) => !v)}
+                hitSlop={8}
+              >
+                <Ionicons
+                  name={showNewPw ? 'eye-off-outline' : 'eye-outline'}
+                  size={18}
+                  color={Colors.inkMuted}
+                />
+              </Pressable>
+            </View>
+
+            <View style={styles.recoveryInputWrap}>
+              <TextInput
+                style={styles.recoveryInput}
+                value={confirmPassword}
+                onChangeText={setConfirmPassword}
+                placeholder="再次輸入新密碼"
+                placeholderTextColor={Colors.inkMuted}
+                secureTextEntry={!showNewPw}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+            </View>
+
+            <Pressable
+              style={({ pressed }) => [
+                styles.recoveryBtn,
+                pressed && { opacity: 0.85 },
+                savingPassword && { opacity: 0.6 },
+              ]}
+              onPress={handleConfirmNewPassword}
+              disabled={savingPassword}
+            >
+              {savingPassword ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Text style={styles.recoveryBtnText}>儲存新密碼</Text>
+              )}
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -471,6 +595,70 @@ const styles = StyleSheet.create({
   },
   tabLabelActive: {
     color: Colors.primary,
+    fontWeight: '700',
+  },
+  recoveryOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  recoveryCard: {
+    width: '100%',
+    maxWidth: 380,
+    backgroundColor: Colors.surface,
+    borderRadius: 20,
+    padding: 20,
+    ...Shadows.floating,
+  },
+  recoveryHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  recoveryTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: Colors.ink,
+  },
+  recoverySubtitle: {
+    fontSize: 13,
+    color: Colors.inkSecondary,
+    marginBottom: 14,
+  },
+  recoveryInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.background,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    marginBottom: 10,
+  },
+  recoveryInput: {
+    flex: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    fontSize: 15,
+    color: Colors.ink,
+  },
+  recoveryEye: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  recoveryBtn: {
+    marginTop: 4,
+    backgroundColor: Colors.primary,
+    paddingVertical: 12,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  recoveryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 15,
     fontWeight: '700',
   },
 });

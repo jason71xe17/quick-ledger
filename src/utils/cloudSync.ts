@@ -38,9 +38,37 @@ function translateAuthError(message: string): string {
     return '密碼長度至少需要 6 個字元。';
   }
   if (lower.includes('rate limit')) {
-    return '操作過於頻繁，請稍候再試。';
+    return '寄信或操作過於頻繁（免費版每小時最多 2 封），請稍候再試。';
+  }
+  if (lower.includes('new password should be different')) {
+    return '新密碼不能與舊密碼相同，請輸入一組新的密碼。';
   }
   return message;
+}
+
+export async function requestPasswordReset(email: string): Promise<void> {
+  const cleaned = email.trim().toLowerCase();
+  if (!cleaned || !cleaned.includes('@')) {
+    throw new Error('請輸入您註冊時使用的 Email 信箱');
+  }
+  const redirectTo =
+    Platform.OS === 'web' && typeof window !== 'undefined'
+      ? window.location.origin
+      : 'https://quick-ledger-nine.vercel.app';
+  const { error } = await supabase.auth.resetPasswordForEmail(cleaned, {
+    redirectTo,
+  });
+  if (error) throw new Error(translateAuthError(error.message));
+}
+
+export async function updateUserPassword(newPassword: string): Promise<void> {
+  if (!newPassword || newPassword.length < 6) {
+    throw new Error('新密碼長度至少需要 6 個字元');
+  }
+  const { error } = await supabase.auth.updateUser({
+    password: newPassword,
+  });
+  if (error) throw new Error(translateAuthError(error.message));
 }
 
 export async function signInWithEmailPassword(
