@@ -17,9 +17,9 @@ import {
   fetchCloudLedgerMeta,
   pullLedgerFromCloud,
   pushLedgerToCloud,
-  sendEmailOtp,
+  signInWithEmailPassword,
   signOutCloud,
-  verifyEmailOtp,
+  signUpWithEmailPassword,
 } from '../utils/cloudSync';
 
 interface CloudAccountCardProps {
@@ -45,10 +45,11 @@ export const CloudAccountCard: React.FC<CloudAccountCardProps> = ({
   const [cloudMeta, setCloudMeta] = useState<CloudLedgerMeta | null>(null);
   const [loading, setLoading] = useState(false);
 
-  // Email OTP Login form
+  // Email + Password Login/SignUp form
+  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
   const [emailInput, setEmailInput] = useState('');
-  const [otpInput, setOtpInput] = useState('');
-  const [otpSent, setOtpSent] = useState(false);
+  const [passwordInput, setPasswordInput] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [expandedLogin, setExpandedLogin] = useState(defaultExpanded);
 
   const refreshCloudMeta = useCallback(async () => {
@@ -74,8 +75,7 @@ export const CloudAccountCard: React.FC<CloudAccountCardProps> = ({
         const email = session?.user?.email ?? null;
         setUserEmail(email);
         if (email) {
-          setOtpSent(false);
-          setOtpInput('');
+          setPasswordInput('');
           setExpandedLogin(false);
           refreshCloudMeta();
         } else {
@@ -90,31 +90,36 @@ export const CloudAccountCard: React.FC<CloudAccountCardProps> = ({
     };
   }, [refreshCloudMeta]);
 
-  const handleSendOtp = async () => {
+  const handleSubmitAuth = async () => {
     setLoading(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     try {
-      await sendEmailOtp(emailInput);
-      setOtpSent(true);
-      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      if (authMode === 'login') {
+        await signInWithEmailPassword(emailInput, passwordInput);
+        await Haptics.notificationAsync(
+          Haptics.NotificationFeedbackType.Success
+        );
+      } else {
+        const { needsEmailConfirm } = await signUpWithEmailPassword(
+          emailInput,
+          passwordInput
+        );
+        await Haptics.notificationAsync(
+          Haptics.NotificationFeedbackType.Success
+        );
+        if (needsEmailConfirm) {
+          Alert.alert(
+            '註冊成功，請確認信箱',
+            `已寄送確認信至 ${emailInput.trim()}，點擊確認後即可回來登入。`
+          );
+          setAuthMode('login');
+        }
+      }
+    } catch (err) {
       Alert.alert(
-        '驗證碼已寄出',
-        `請到 ${emailInput.trim()} 收信（若沒看到請檢查垃圾信箱），並輸入信中的 6 位數驗證碼！`
+        authMode === 'login' ? '登入失敗' : '註冊失敗',
+        String(err instanceof Error ? err.message : err)
       );
-    } catch (err) {
-      Alert.alert('寄送失敗', String(err instanceof Error ? err.message : err));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleVerifyOtp = async () => {
-    setLoading(true);
-    try {
-      await verifyEmailOtp(emailInput, otpInput);
-      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    } catch (err) {
-      Alert.alert('驗證失敗', String(err instanceof Error ? err.message : err));
     } finally {
       setLoading(false);
     }
@@ -278,7 +283,7 @@ export const CloudAccountCard: React.FC<CloudAccountCardProps> = ({
         <View style={{ flex: 1 }}>
           <Text style={styles.title}>雲端帳號同步（選用）</Text>
           <Text style={styles.subtitle}>
-            免登入即可使用；用 Email 驗證碼登入可跨手機自動同步
+            免登入即可使用；登入帳號可跨手機備份與還原
           </Text>
         </View>
         <Ionicons
@@ -290,7 +295,48 @@ export const CloudAccountCard: React.FC<CloudAccountCardProps> = ({
 
       {expandedLogin ? (
         <View style={styles.loginForm}>
-          <Text style={styles.fieldLabel}>Email 信箱（免記密碼，寄送 6 碼驗證碼）</Text>
+          <View style={styles.modeSwitch}>
+            <Pressable
+              style={[
+                styles.modeBtn,
+                authMode === 'login' && styles.modeBtnActive,
+              ]}
+              onPress={() => {
+                Haptics.selectionAsync();
+                setAuthMode('login');
+              }}
+            >
+              <Text
+                style={[
+                  styles.modeBtnText,
+                  authMode === 'login' && styles.modeBtnTextActive,
+                ]}
+              >
+                登入
+              </Text>
+            </Pressable>
+            <Pressable
+              style={[
+                styles.modeBtn,
+                authMode === 'signup' && styles.modeBtnActive,
+              ]}
+              onPress={() => {
+                Haptics.selectionAsync();
+                setAuthMode('signup');
+              }}
+            >
+              <Text
+                style={[
+                  styles.modeBtnText,
+                  authMode === 'signup' && styles.modeBtnTextActive,
+                ]}
+              >
+                註冊新帳號
+              </Text>
+            </Pressable>
+          </View>
+
+          <Text style={styles.fieldLabel}>Email 信箱</Text>
           <TextInput
             style={styles.input}
             value={emailInput}
@@ -302,59 +348,59 @@ export const CloudAccountCard: React.FC<CloudAccountCardProps> = ({
             autoCorrect={false}
           />
 
-          {!otpSent ? (
+          <Text style={styles.fieldLabel}>密碼（至少 6 碼）</Text>
+          <View style={styles.passwordWrap}>
+            <TextInput
+              style={styles.passwordInput}
+              value={passwordInput}
+              onChangeText={setPasswordInput}
+              placeholder="輸入密碼"
+              placeholderTextColor={Colors.inkMuted}
+              secureTextEntry={!showPassword}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
             <Pressable
-              style={({ pressed }) => [
-                styles.primaryBtn,
-                pressed && { opacity: 0.85 },
-                loading && { opacity: 0.6 },
-              ]}
-              onPress={handleSendOtp}
-              disabled={loading}
+              style={styles.eyeBtn}
+              onPress={() => setShowPassword((v) => !v)}
+              hitSlop={8}
             >
-              {loading ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
-              ) : (
-                <>
-                  <Ionicons name="mail-outline" size={16} color="#FFFFFF" />
-                  <Text style={styles.primaryBtnText}>寄送 6 位數驗證碼</Text>
-                </>
-              )}
-            </Pressable>
-          ) : (
-            <View style={styles.otpBlock}>
-              <Text style={styles.fieldLabel}>輸入信箱收到的 6 位數驗證碼</Text>
-              <TextInput
-                style={styles.otpInput}
-                value={otpInput}
-                onChangeText={(t) => setOtpInput(t.replace(/[^0-9]/g, ''))}
-                placeholder="000000"
-                placeholderTextColor={Colors.inkMuted}
-                keyboardType="number-pad"
-                maxLength={8}
+              <Ionicons
+                name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                size={18}
+                color={Colors.inkMuted}
               />
-              <View style={styles.otpBtnRow}>
-                <Pressable
-                  style={styles.resendBtn}
-                  onPress={handleSendOtp}
-                  disabled={loading}
-                >
-                  <Text style={styles.resendBtnText}>重寄驗證碼</Text>
-                </Pressable>
-                <Pressable
-                  style={[styles.verifyBtn, loading && { opacity: 0.6 }]}
-                  onPress={handleVerifyOtp}
-                  disabled={loading}
-                >
-                  {loading ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
-                  ) : (
-                    <Text style={styles.primaryBtnText}>驗證並登入</Text>
-                  )}
-                </Pressable>
-              </View>
-            </View>
-          )}
+            </Pressable>
+          </View>
+
+          <Pressable
+            style={({ pressed }) => [
+              styles.primaryBtn,
+              pressed && { opacity: 0.85 },
+              loading && { opacity: 0.6 },
+            ]}
+            onPress={handleSubmitAuth}
+            disabled={loading}
+          >
+            {loading ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <>
+                <Ionicons
+                  name={
+                    authMode === 'login'
+                      ? 'log-in-outline'
+                      : 'person-add-outline'
+                  }
+                  size={16}
+                  color="#FFFFFF"
+                />
+                <Text style={styles.primaryBtnText}>
+                  {authMode === 'login' ? '登入並連線雲端' : '註冊並連線雲端'}
+                </Text>
+              </>
+            )}
+          </Pressable>
         </View>
       ) : null}
     </View>
@@ -414,6 +460,52 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: Colors.ink,
     marginBottom: 10,
+  },
+  modeSwitch: {
+    flexDirection: 'row',
+    backgroundColor: Colors.surfaceMuted,
+    borderRadius: 10,
+    padding: 3,
+    marginBottom: 12,
+  },
+  modeBtn: {
+    flex: 1,
+    paddingVertical: 7,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  modeBtnActive: {
+    backgroundColor: Colors.surface,
+    ...Shadows.card,
+  },
+  modeBtnText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.inkMuted,
+  },
+  modeBtnTextActive: {
+    color: Colors.primary,
+    fontWeight: '700',
+  },
+  passwordWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.background,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    marginBottom: 12,
+  },
+  passwordInput: {
+    flex: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    fontSize: 15,
+    color: Colors.ink,
+  },
+  eyeBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
   },
   primaryBtn: {
     flexDirection: 'row',

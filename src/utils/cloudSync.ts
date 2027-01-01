@@ -23,35 +23,61 @@ export interface CloudLedgerMeta {
   payload?: QuickLedgerBackupPayload;
 }
 
-export async function sendEmailOtp(email: string): Promise<void> {
+function translateAuthError(message: string): string {
+  const lower = message.toLowerCase();
+  if (lower.includes('invalid login credentials')) {
+    return 'Email 或密碼錯誤（若是第一次使用，請切換到「註冊新帳號」）。';
+  }
+  if (lower.includes('user already registered')) {
+    return '此 Email 已經註冊過了，請切換到「登入」。';
+  }
+  if (lower.includes('email not confirmed')) {
+    return '此帳號尚未完成信箱確認，請到信箱點確認信，或在 Supabase 關閉 Confirm email。';
+  }
+  if (lower.includes('password should be at least')) {
+    return '密碼長度至少需要 6 個字元。';
+  }
+  if (lower.includes('rate limit')) {
+    return '操作過於頻繁，請稍候再試。';
+  }
+  return message;
+}
+
+export async function signInWithEmailPassword(
+  email: string,
+  password: string
+): Promise<void> {
   const cleaned = email.trim().toLowerCase();
   if (!cleaned || !cleaned.includes('@')) {
     throw new Error('請輸入有效的 Email 信箱');
   }
-  const { error } = await supabase.auth.signInWithOtp({
+  if (!password || password.length < 6) {
+    throw new Error('請輸入至少 6 碼的密碼');
+  }
+  const { error } = await supabase.auth.signInWithPassword({
     email: cleaned,
-    options: {
-      shouldCreateUser: true,
-    },
+    password,
   });
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(translateAuthError(error.message));
 }
 
-export async function verifyEmailOtp(
+export async function signUpWithEmailPassword(
   email: string,
-  token: string
-): Promise<void> {
-  const cleanedEmail = email.trim().toLowerCase();
-  const cleanedToken = token.trim();
-  if (!cleanedToken || cleanedToken.length < 6) {
-    throw new Error('請輸入信中收到的 6 位數驗證碼');
+  password: string
+): Promise<{ needsEmailConfirm: boolean }> {
+  const cleaned = email.trim().toLowerCase();
+  if (!cleaned || !cleaned.includes('@')) {
+    throw new Error('請輸入有效的 Email 信箱');
   }
-  const { error } = await supabase.auth.verifyOtp({
-    email: cleanedEmail,
-    token: cleanedToken,
-    type: 'email',
+  if (!password || password.length < 6) {
+    throw new Error('密碼長度至少需要 6 個字元');
+  }
+  const { data, error } = await supabase.auth.signUp({
+    email: cleaned,
+    password,
   });
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(translateAuthError(error.message));
+  return { needsEmailConfirm: !data.session };
 }
 
 export async function signOutCloud(): Promise<void> {
