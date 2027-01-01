@@ -110,9 +110,9 @@ export const ImportTab: React.FC<ImportTabProps> = ({
     if (!webhookToken) return;
     let textToCopy = '';
     if (kind === 'apple_pay') {
-      textToCopy = `${SILENT_CAPTURE_ENDPOINT}?token=${webhookToken}&source=apple_pay&format=text&amount=`;
+      textToCopy = `${SILENT_CAPTURE_ENDPOINT}?token=${webhookToken}&source=apple_pay&format=text`;
     } else if (kind === 'email') {
-      textToCopy = `${SILENT_CAPTURE_ENDPOINT}?token=${webhookToken}&source=email&format=text&text=`;
+      textToCopy = `${SILENT_CAPTURE_ENDPOINT}?token=${webhookToken}&source=email&format=text`;
     } else {
       textToCopy = `${SILENT_CAPTURE_ENDPOINT}?token=${webhookToken}&source=siri&format=text`;
     }
@@ -518,29 +518,26 @@ export const ImportTab: React.FC<ImportTabProps> = ({
             {showSilentGuide ? (
               <View style={styles.silentGuideBox}>
                 <Text style={styles.silentGuideHeading}>
-                  玩法 ①：Apple Pay 嗶卡「零彈窗」背景記帳
+                  玩法 ①：Apple Pay 嗶卡「零彈窗」背景記帳（只要 1 個積木！）
                 </Text>
                 <Text style={styles.silentGuideStep}>
-                  1. 把原本 Shortcuts 自動化裡的最後一步 Open URL 刪掉。
+                  1. 在 Shortcuts 新增捷徑「秒記 Apple Pay」，只加 1 個動作 Get Contents of URL，貼上「Apple Pay 零彈窗靜默網址」。
                 </Text>
                 <Text style={styles.silentGuideStep}>
-                  2. Text 貼上上方「Apple Pay 靜默網址」，接上 Amount + &merchant= + URL Encoded Text。
+                  2. 點開箭頭：Method 改 POST、Request Body 維持 JSON → 新增兩個欄位：Key 填 amount（Value 選 Shortcut Input → Amount）、Key 填 merchant（Value 選 Shortcut Input → Merchant）。
                 </Text>
                 <Text style={styles.silentGuideStep}>
-                  3. 改加動作 Get Contents of URL（取得 URL 內容），輸入選 Text → 完成！以後嗶卡完全不開 Safari。
+                  3. 切到中間 Automation → + → Transaction → 勾選卡片 → Run Immediately → Next → 直接點選剛剛的「秒記 Apple Pay」即完成！
                 </Text>
 
                 <Text style={[styles.silentGuideHeading, { marginTop: 10 }]}>
-                  玩法 ②：喊「嘿 Siri，秒記」或按 iPhone 15 Pro 動作按鈕（只要 3 個積木！）
+                  玩法 ②：銀行消費 Email／簡訊背景自動記（涵蓋 LINE Pay 綁信用卡！）
                 </Text>
                 <Text style={styles.silentGuideStep}>
-                  1. 在 Shortcuts 新增捷徑、改名為「秒記」，加入動作 Ask for Input（提示填：要記什麼？）。
+                  1. 新增捷徑「秒記 銀行信」，加 1 個 Get Contents of URL，貼上「銀行信／簡訊靜默網址」→ Method 改 POST、JSON 新增 Key 填 text，Value 選 Shortcut Input。
                 </Text>
                 <Text style={styles.silentGuideStep}>
-                  2. 加入 Get Contents of URL，貼上「Siri／動作按鈕專用網址」→ 點開箭頭把 Method 改 POST、Request Body 選 JSON → 新增欄位 Text：Key 填 text，Value 選 Provided Input。
-                </Text>
-                <Text style={styles.silentGuideStep}>
-                  3. 加入 Show Result（顯示 Contents of URL）→ Done！現在喊「嘿 Siri，秒記」講「牛肉麵 180」，Siri 會直接回答「已記帳，牛肉麵 180 元」！
+                  2. 在 Automation → + → Email（或 Message），設好寄件銀行關鍵字 → Run Immediately → 選擇「秒記 銀行信」，以後刷 LINE Pay 綁卡或網購全自動入帳！
                 </Text>
               </View>
             ) : null}
@@ -548,7 +545,8 @@ export const ImportTab: React.FC<ImportTabProps> = ({
         ) : null}
       </View>
 
-      {/* Card 1: Apple Pay Shortcuts Auto-Log */}
+      {/* Card 1: Legacy Deep Link (Native Expo Go / Dev only — hidden on Web PWA to avoid Safari/PWA storage split) */}
+      {Platform.OS !== 'web' ? (
       <View style={styles.heroCard}>
         <View style={styles.heroHeaderRow}>
           <View style={styles.heroTitleGroup}>
@@ -632,11 +630,6 @@ export const ImportTab: React.FC<ImportTabProps> = ({
 
         {showShortcutGuide ? (
           <View style={styles.guideBox}>
-            {Platform.OS === 'web' ? (
-              <Text style={styles.webCaveatText}>
-                💡 網頁版小提醒：iOS 的「Safari 分頁」與「加入主畫面」資料儲存空間彼此獨立；若要讓捷徑自動寫入，建議直接在 Safari 分頁使用，或等未來安裝原生 App 版。
-              </Text>
-            ) : null}
             <Text style={styles.guideStep}>
               1. 切到底部中間 <Text style={styles.codeInline}>Automation</Text> 分頁 → 點右上角{' '}
               <Text style={styles.codeInline}>+</Text>（不要在一般動作裡搜 Wallet）
@@ -663,6 +656,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({
           </View>
         ) : null}
       </View>
+      ) : null}
 
       {/* Card 2: Bank SMS / Email Smart Parser + Cross-Source Dedup */}
       <View style={styles.card}>
@@ -673,7 +667,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({
               size={20}
               color={Colors.primary}
             />
-            <Text style={styles.cardTitle}>銀行簡訊 / Email 智慧解析</Text>
+            <Text style={styles.cardTitle}>銀行簡訊 / Email 手動貼上解析</Text>
           </View>
           <View style={styles.badge}>
             <Text style={styles.badgeText}>10分鐘去重</Text>
@@ -681,11 +675,12 @@ export const ImportTab: React.FC<ImportTabProps> = ({
         </View>
 
         <Text style={styles.cardDesc}>
-          涵蓋線上刷卡（Uber Eats、網購、LINE Pay）與各家銀行通知，支援滙豐{' '}
-          <Text style={styles.boldText}>{'<新臺幣 TWD>371元'}</Text>{' '}
-          等常見格式。多來源在 10 分鐘內收到同金額會自動合併、不重複記帳。
+          可直接貼上銀行刷卡簡訊或消費通知信內容（如滙豐{' '}
+          <Text style={styles.boldText}>{'<新臺幣 TWD>371元'}</Text>
+          ），系統會自動擷取金額、商家與分類；10 分鐘內同金額自動合併不重複。
         </Text>
 
+        {Platform.OS !== 'web' ? (
         <View style={styles.parseUrlBox}>
           <Text style={styles.parseUrlLabel}>Shortcuts（Message / Email）專用網址</Text>
           <Text style={styles.parseUrlText} selectable>
@@ -705,6 +700,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({
             </Text>
           </Pressable>
         </View>
+        ) : null}
 
         <TextInput
           style={styles.pasteInput}
