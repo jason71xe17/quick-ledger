@@ -137,10 +137,14 @@ self.addEventListener('fetch', (event) => {
 `;
 fs.writeFileSync(path.join(distDir, 'sw.js'), swContent, 'utf8');
 
-// 5. Write vercel.json with SPA rewrite + cache headers
+// 5. Write vercel.json with Ionicons font rewrite + SPA rewrite + cache headers
 const vercelConfig = {
   $schema: 'https://openapi.vercel.sh/vercel.json',
   rewrites: [
+    {
+      source: '/assets/(.*)Ionicons(.*)\\.ttf',
+      destination: '/fonts/Ionicons.ttf',
+    },
     {
       source:
         '/((?!_expo/|_vercel/|fonts/|favicon\\.ico|manifest\\.json|sw\\.js|metadata\\.json).*)',

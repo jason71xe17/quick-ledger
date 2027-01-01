@@ -74,53 +74,80 @@ export const QuickAddTab: React.FC<QuickAddTabProps> = ({
   // 一句話 / 語音秒記
   const [phraseText, setPhraseText] = useState('');
   const [isListening, setIsListening] = useState(false);
+  const [voiceHint, setVoiceHint] = useState<string | null>(null);
   const phraseInputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
-  const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const recognitionRef = useRef<{ stop: () => void; abort?: () => void } | null>(null);
+  const voiceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const parsedPhrase = useMemo(() => parseQuickPhrase(phraseText), [phraseText]);
+
+  const stopVoiceSession = useCallback(() => {
+    if (voiceTimerRef.current) {
+      clearTimeout(voiceTimerRef.current);
+      voiceTimerRef.current = null;
+    }
+    try {
+      recognitionRef.current?.abort?.();
+      recognitionRef.current?.stop();
+    } catch {
+      // ignore
+    }
+    recognitionRef.current = null;
+    setIsListening(false);
+  }, []);
 
   useEffect(() => {
     return () => {
-      try {
-        recognitionRef.current?.stop();
-      } catch {
-        // ignore
-      }
+      stopVoiceSession();
     };
-  }, []);
+  }, [stopVoiceSession]);
 
   const handleToggleVoice = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setVoiceHint(null);
     if (isListening) {
-      try {
-        recognitionRef.current?.stop();
-      } catch {
-        // ignore
-      }
-      setIsListening(false);
+      stopVoiceSession();
       return;
     }
 
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const ua = window.navigator?.userAgent ?? '';
+      const isIOS =
+        /iPad|iPhone|iPod/.test(ua) ||
+        (ua.includes('Macintosh') && 'ontouchend' in document);
+      const isStandalone =
+        window.matchMedia?.('(display-mode: standalone)').matches ||
+        Boolean((window.navigator as { standalone?: boolean }).standalone);
+
+      // iPhone 主畫面 PWA（standalone）裡 iOS WebKit 的 SpeechRecognition 會靜默卡死，
+      // 直接聚焦輸入框並引導使用 iPhone 原生鍵盤聽寫（最穩、離線也可用）
+      if (isIOS && isStandalone) {
+        phraseInputRef.current?.focus();
+        setVoiceHint('已就緒！點 iPhone 鍵盤右下角 🎤 直接口說（例：牛肉麵 180）');
+        return;
+      }
+
       const w = window as unknown as {
         SpeechRecognition?: new () => {
           lang: string;
           interimResults: boolean;
           continuous: boolean;
           onresult: ((e: { results: ArrayLike<{ 0: { transcript: string } }> }) => void) | null;
-          onerror: (() => void) | null;
+          onerror: ((e: { error?: string }) => void) | null;
           onend: (() => void) | null;
           start: () => void;
           stop: () => void;
+          abort?: () => void;
         };
         webkitSpeechRecognition?: new () => {
           lang: string;
           interimResults: boolean;
           continuous: boolean;
           onresult: ((e: { results: ArrayLike<{ 0: { transcript: string } }> }) => void) | null;
-          onerror: (() => void) | null;
+          onerror: ((e: { error?: string }) => void) | null;
           onend: (() => void) | null;
           start: () => void;
           stop: () => void;
+          abort?: () => void;
         };
       };
       const SpeechCtor = w.SpeechRecognition || w.webkitSpeechRecognition;
@@ -130,31 +157,53 @@ export const QuickAddTab: React.FC<QuickAddTabProps> = ({
           rec.lang = 'zh-TW';
           rec.interimResults = true;
           rec.continuous = false;
+          let gotResult = false;
+
           rec.onresult = (event) => {
+            gotResult = true;
             let combined = '';
             for (let i = 0; i < event.results.length; i += 1) {
               combined += event.results[i][0].transcript;
             }
             setPhraseText(combined.trim());
           };
-          rec.onerror = () => {
-            setIsListening(false);
+          rec.onerror = (e) => {
+            stopVoiceSession();
+            if (e?.error === 'not-allowed' || e?.error === 'service-not-allowed') {
+              phraseInputRef.current?.focus();
+              setVoiceHint('未開啟瀏覽器麥克風權限，改點鍵盤右下角 🎤 也能直接語音輸入喔！');
+            } else if (e?.error !== 'aborted') {
+              phraseInputRef.current?.focus();
+              setVoiceHint('沒聽到聲音，可直接再試一次或用鍵盤 🎤 聽寫。');
+            }
           };
           rec.onend = () => {
-            setIsListening(false);
+            stopVoiceSession();
+            if (!gotResult) {
+              phraseInputRef.current?.focus();
+            }
           };
           recognitionRef.current = rec;
           setIsListening(true);
           rec.start();
+
+          // 安全超時：10 秒內若未結束自動停止，避免卡住
+          voiceTimerRef.current = setTimeout(() => {
+            stopVoiceSession();
+            if (!gotResult) {
+              phraseInputRef.current?.focus();
+              setVoiceHint('語音逾時已自動停止，改點鍵盤右下角 🎤 聽寫最穩定！');
+            }
+          }, 10000);
           return;
         } catch {
-          setIsListening(false);
+          stopVoiceSession();
         }
       }
     }
 
     phraseInputRef.current?.focus();
-    showToast('請點鍵盤右下角 🎤 麥克風直接口說，例：牛肉麵 180');
+    setVoiceHint('已就緒！點鍵盤右下角 🎤 麥克風直接口說，例：牛肉麵 180');
   };
 
   const handleQuickPhraseSubmit = async () => {
@@ -540,7 +589,10 @@ export const QuickAddTab: React.FC<QuickAddTabProps> = ({
               ref={phraseInputRef}
               style={styles.phraseInput}
               value={phraseText}
-              onChangeText={setPhraseText}
+              onChangeText={(t) => {
+                setPhraseText(t);
+                if (voiceHint) setVoiceHint(null);
+              }}
               placeholder="一句話秒記：7-11 拿鐵 55、昨天計程車 230"
               placeholderTextColor={Colors.inkMuted}
               returnKeyType="done"
@@ -566,16 +618,26 @@ export const QuickAddTab: React.FC<QuickAddTabProps> = ({
             >
               <Ionicons
                 name={isListening ? 'stop' : 'mic-outline'}
-                size={17}
+                size={16}
                 color={isListening ? '#FFFFFF' : Colors.primary}
               />
+              <Text
+                style={[
+                  styles.voiceBtnLabel,
+                  isListening && { color: '#FFFFFF' },
+                ]}
+              >
+                {isListening ? '停止' : '語音'}
+              </Text>
             </Pressable>
           </View>
 
           {isListening ? (
             <Text style={styles.listeningHint}>
-              正在聆聽... 請直接說「牛肉麵 180」或「昨天 7-11 拿鐵 55」
+              正在聆聽... 請直接說「牛肉麵 180」，說完自動辨識（或點右側停止）
             </Text>
+          ) : voiceHint ? (
+            <Text style={styles.voiceHintText}>{voiceHint}</Text>
           ) : null}
 
           {parsedPhrase ? (
@@ -1583,13 +1645,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   voiceBtn: {
-    width: 34,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+    paddingHorizontal: 10,
     height: 34,
     borderRadius: 10,
     backgroundColor: Colors.primaryLight,
-    alignItems: 'center',
-    justifyContent: 'center',
     marginLeft: 6,
+  },
+  voiceBtnLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.primary,
   },
   voiceBtnActive: {
     backgroundColor: Colors.danger,
@@ -1597,6 +1666,13 @@ const styles = StyleSheet.create({
   listeningHint: {
     fontSize: 11,
     color: Colors.danger,
+    fontWeight: '600',
+    marginTop: 6,
+    paddingLeft: 2,
+  },
+  voiceHintText: {
+    fontSize: 11,
+    color: Colors.primaryDark,
     fontWeight: '600',
     marginTop: 6,
     paddingLeft: 2,
