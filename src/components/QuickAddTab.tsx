@@ -31,6 +31,7 @@ import {
 import { supabase } from '../lib/supabase';
 import { Colors, Shadows, formatCurrency } from '../theme';
 import { Transaction, TransactionType } from '../types';
+import { trackEvent } from '../utils/analytics';
 import { CloudAccountCard } from './CloudAccountCard';
 import {
   addDaysToToday,
@@ -175,6 +176,11 @@ export const QuickAddTab: React.FC<QuickAddTabProps> = ({
         txType
       );
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      trackEvent('add_transaction', {
+        type: txType,
+        category: selectedCategory,
+        date_mode: dateMode,
+      });
       const catLabel = getCategoryConfig(selectedCategory).label;
       const datePrefix =
         dateMode === 'today'

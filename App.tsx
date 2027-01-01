@@ -29,6 +29,11 @@ import { supabase } from './src/lib/supabase';
 import { Colors, Shadows, formatCurrency } from './src/theme';
 import { TabKey } from './src/types';
 import { classifyExpense } from './src/utils/classifier';
+import {
+  identifyAnalyticsUser,
+  setAnalyticsUserId,
+  trackEvent,
+} from './src/utils/analytics';
 import { updateUserPassword } from './src/utils/cloudSync';
 import { parseNotificationText } from './src/utils/notificationParser';
 import { configureNotificationHandler } from './src/utils/notifications';
@@ -109,11 +114,23 @@ function MainApp() {
   const [savingPassword, setSavingPassword] = useState(false);
 
   useEffect(() => {
-    const { data: listener } = supabase.auth.onAuthStateChange((event) => {
-      if (event === 'PASSWORD_RECOVERY') {
-        setRecoveryOpen(true);
+    supabase.auth.getSession().then(({ data }) => {
+      if (data.session?.user?.id) {
+        identifyAnalyticsUser(data.session.user.id);
       }
     });
+    const { data: listener } = supabase.auth.onAuthStateChange(
+      (event, session) => {
+        if (session?.user?.id) {
+          identifyAnalyticsUser(session.user.id);
+        } else {
+          setAnalyticsUserId(null);
+        }
+        if (event === 'PASSWORD_RECOVERY') {
+          setRecoveryOpen(true);
+        }
+      }
+    );
     return () => {
       listener.subscription.unsubscribe();
     };
@@ -203,6 +220,7 @@ function MainApp() {
           source,
         });
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        trackEvent('auto_import_tx', { source, status: res.status });
         handleDataChanged();
 
         const catLabel = getCategoryConfig(res.category).label;
@@ -241,6 +259,7 @@ function MainApp() {
           createdAt: extracted.createdAt,
         });
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        trackEvent('auto_import_tx', { source, status: res.status });
         handleDataChanged();
 
         const catLabel = getCategoryConfig(res.category).label;
@@ -265,7 +284,15 @@ function MainApp() {
     let mounted = true;
     initDatabase()
       .then(() => {
-        if (mounted) setReady(true);
+        if (mounted) {
+          setReady(true);
+          const isStandalone =
+            Platform.OS === 'web' &&
+            typeof window !== 'undefined' &&
+            (window.matchMedia?.('(display-mode: standalone)').matches ||
+              Boolean((window.navigator as { standalone?: boolean }).standalone));
+          trackEvent('app_open', { is_pwa: isStandalone });
+        }
       })
       .catch((err) => {
         if (mounted) setInitError(String(err));
@@ -296,6 +323,7 @@ function MainApp() {
     if (key !== activeTab) {
       Haptics.selectionAsync();
       setActiveTab(key);
+      trackEvent('tab_switch', { tab: key });
     }
   };
 

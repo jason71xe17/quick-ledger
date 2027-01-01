@@ -12,6 +12,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { supabase } from '../lib/supabase';
 import { Colors, Shadows } from '../theme';
+import { trackEvent } from '../utils/analytics';
 import {
   CloudLedgerMeta,
   fetchCloudLedgerMeta,
@@ -107,6 +108,7 @@ export const CloudAccountCard: React.FC<CloudAccountCardProps> = ({
         setAuthMode('login');
       } else if (authMode === 'login') {
         await signInWithEmailPassword(emailInput, passwordInput);
+        trackEvent('auth_login');
         await Haptics.notificationAsync(
           Haptics.NotificationFeedbackType.Success
         );
@@ -115,6 +117,7 @@ export const CloudAccountCard: React.FC<CloudAccountCardProps> = ({
           emailInput,
           passwordInput
         );
+        trackEvent('auth_signup');
         await Haptics.notificationAsync(
           Haptics.NotificationFeedbackType.Success
         );
@@ -146,6 +149,7 @@ export const CloudAccountCard: React.FC<CloudAccountCardProps> = ({
     try {
       const meta = await pushLedgerToCloud();
       setCloudMeta(meta);
+      trackEvent('cloud_sync_push');
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       Alert.alert(
         '雲端同步成功',
@@ -176,6 +180,7 @@ export const CloudAccountCard: React.FC<CloudAccountCardProps> = ({
             setLoading(true);
             try {
               await pullLedgerFromCloud();
+              trackEvent('cloud_sync_pull');
               await Haptics.notificationAsync(
                 Haptics.NotificationFeedbackType.Success
               );
