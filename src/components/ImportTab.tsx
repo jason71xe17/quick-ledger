@@ -10,6 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
@@ -22,7 +23,9 @@ import { supabase } from '../lib/supabase';
 import { Colors, Shadows, formatCurrency } from '../theme';
 import { ImportResult } from '../types';
 import {
+  AutomationChannelStatus,
   SILENT_CAPTURE_ENDPOINT,
+  fetchAutomationStatus,
   getOrCreateWebhookToken,
   rotateWebhookToken,
   syncInboxTransactions,
@@ -39,6 +42,32 @@ const SIRI_SHORTCUT_ICLOUD_URL =
   'https://www.icloud.com/shortcuts/479440b99cc74c18a227df62348a0f48';
 const BANK_EMAIL_SHORTCUT_ICLOUD_URL =
   'https://www.icloud.com/shortcuts/b44925c49b374373a98de2ebb8747f8f';
+
+const MANUAL_SETUP_STORAGE_KEY = 'ql_manual_auto_setup_v1';
+
+type AutoChannelKey = 'siri' | 'email' | 'apple_pay';
+
+function formatShortActiveTime(iso: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const timePart = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const isToday =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  if (isToday) return `今天 ${timePart}`;
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const isYesterday =
+    d.getFullYear() === yesterday.getFullYear() &&
+    d.getMonth() === yesterday.getMonth() &&
+    d.getDate() === yesterday.getDate();
+  if (isYesterday) return `昨天 ${timePart}`;
+  return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${timePart}`;
+}
 
 function detectDefaultIosLang(): 'zh' | 'en' {
   try {
@@ -92,9 +121,55 @@ export const ImportTab: React.FC<ImportTabProps> = ({
   const [showEmailGuide, setShowEmailGuide] = useState(false);
   const [iosLang, setIosLang] = useState<'zh' | 'en'>(detectDefaultIosLang);
 
+  // 各通道真實運作狀態 + 手動標記已設好 + 自動收合控制
+  const [autoStatus, setAutoStatus] = useState<AutomationChannelStatus>({
+    siri: { active: false, count: 0, lastAt: null },
+    email: { active: false, count: 0, lastAt: null },
+    apple_pay: { active: false, count: 0, lastAt: null },
+    activeCount: 0,
+  });
+  const [manualDone, setManualDone] = useState<Record<AutoChannelKey, boolean>>({
+    siri: false,
+    email: false,
+    apple_pay: false,
+  });
+  const [expandedCards, setExpandedCards] = useState<
+    Record<AutoChannelKey, boolean>
+  >({
+    siri: true,
+    email: true,
+    apple_pay: true,
+  });
+
   useEffect(() => {
     let mounted = true;
-    const loadTokenIfSignedIn = async () => {
+    const loadTokenAndStatus = async () => {
+      // 1. 讀取本機手動標記「已設好」狀態
+      let savedManual: Record<AutoChannelKey, boolean> = {
+        siri: false,
+        email: false,
+        apple_pay: false,
+      };
+      try {
+        const raw =
+          Platform.OS === 'web' && typeof window !== 'undefined'
+            ? window.localStorage.getItem(MANUAL_SETUP_STORAGE_KEY)
+            : await AsyncStorage.getItem(MANUAL_SETUP_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<
+            Record<AutoChannelKey, boolean>
+          >;
+          savedManual = {
+            siri: Boolean(parsed.siri),
+            email: Boolean(parsed.email),
+            apple_pay: Boolean(parsed.apple_pay),
+          };
+          if (mounted) setManualDone(savedManual);
+        }
+      } catch {
+        // ignore
+      }
+
       const { data } = await supabase.auth.getSession();
       const email = data.session?.user?.email ?? null;
       if (!mounted) return;
@@ -102,8 +177,20 @@ export const ImportTab: React.FC<ImportTabProps> = ({
       if (email) {
         setLoadingToken(true);
         try {
-          const tok = await getOrCreateWebhookToken();
-          if (mounted) setWebhookToken(tok);
+          const [tok, status] = await Promise.all([
+            getOrCreateWebhookToken(),
+            fetchAutomationStatus(),
+          ]);
+          if (mounted) {
+            setWebhookToken(tok);
+            setAutoStatus(status);
+            // 已運作中或已標記設好的卡片自動收合，讓未設定項目一目了然
+            setExpandedCards({
+              siri: !(status.siri.active || savedManual.siri),
+              email: !(status.email.active || savedManual.email),
+              apple_pay: !(status.apple_pay.active || savedManual.apple_pay),
+            });
+          }
         } catch {
           // ignore
         } finally {
@@ -113,15 +200,64 @@ export const ImportTab: React.FC<ImportTabProps> = ({
         setWebhookToken(null);
       }
     };
-    void loadTokenIfSignedIn();
+    void loadTokenAndStatus();
     const { data: listener } = supabase.auth.onAuthStateChange(() => {
-      void loadTokenIfSignedIn();
+      void loadTokenAndStatus();
     });
     return () => {
       mounted = false;
       listener.subscription.unsubscribe();
     };
   }, []);
+
+  const toggleManualDone = (key: AutoChannelKey) => {
+    Haptics.selectionAsync();
+    const nextVal = !manualDone[key];
+    const nextManual = { ...manualDone, [key]: nextVal };
+    setManualDone(nextManual);
+    // 標記已設好時順手收合；取消時保持展開
+    setExpandedCards((prev) => ({ ...prev, [key]: !nextVal }));
+    try {
+      const json = JSON.stringify(nextManual);
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.localStorage.setItem(MANUAL_SETUP_STORAGE_KEY, json);
+      } else {
+        void AsyncStorage.setItem(MANUAL_SETUP_STORAGE_KEY, json);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const toggleCardExpanded = (key: AutoChannelKey) => {
+    Haptics.selectionAsync();
+    setExpandedCards((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const renderChannelStatusPill = (key: AutoChannelKey) => {
+    const info = autoStatus[key];
+    if (info.active) {
+      return (
+        <View style={styles.statusPillActive}>
+          <View style={styles.statusDotGreen} />
+          <Text style={styles.statusPillActiveText}>運作中</Text>
+        </View>
+      );
+    }
+    if (manualDone[key]) {
+      return (
+        <View style={styles.statusPillDone}>
+          <Ionicons name="checkmark" size={11} color="#93C5FD" />
+          <Text style={styles.statusPillDoneText}>已設好</Text>
+        </View>
+      );
+    }
+    return (
+      <View style={styles.statusPillIdle}>
+        <Text style={styles.statusPillIdleText}>未設定</Text>
+      </View>
+    );
+  };
 
   const handleCopySilentUrl = async (kind: 'apple_pay' | 'email' | 'voice') => {
     if (!webhookToken) return;
@@ -453,265 +589,404 @@ export const ImportTab: React.FC<ImportTabProps> = ({
           <>
             {/* Method 1: Siri Voice & Action Button */}
             <View style={styles.siriBox}>
-              <View style={styles.methodTagRow}>
-                <View style={styles.methodTagGreen}>
-                  <Text style={styles.methodTagGreenText}>方式 ①</Text>
+              <Pressable
+                style={styles.cardCollapseHeader}
+                onPress={() => toggleCardExpanded('siri')}
+              >
+                <View style={{ flex: 1 }}>
+                  <View style={styles.methodTagRow}>
+                    <View style={styles.methodTagGreen}>
+                      <Text style={styles.methodTagGreenText}>方式 ①</Text>
+                    </View>
+                    <Text style={styles.methodTagMeta}>適合現金、補記舊帳</Text>
+                  </View>
+                  <View style={styles.siriHeaderRow}>
+                    <Ionicons name="mic" size={16} color="#5EEAD4" />
+                    <Text style={styles.siriBoxTitle}>
+                      喊「嘿 Siri，秒記」語音記帳
+                    </Text>
+                  </View>
+                  {autoStatus.siri.active ? (
+                    <Text style={styles.activeMetaLine}>
+                      最近入帳：{formatShortActiveTime(autoStatus.siri.lastAt)}
+                      ｜累計 {autoStatus.siri.count} 筆
+                    </Text>
+                  ) : manualDone.siri ? (
+                    <Text style={styles.doneMetaLine}>
+                      已標記設好（喊一次「嘿 Siri，秒記」就會亮綠燈運作中）
+                    </Text>
+                  ) : null}
                 </View>
-                <Text style={styles.methodTagMeta}>適合現金、補記舊帳</Text>
-              </View>
-              <View style={styles.siriHeaderRow}>
-                <Ionicons name="mic" size={16} color="#5EEAD4" />
-                <Text style={styles.siriBoxTitle}>
-                  喊「嘿 Siri，秒記」語音記帳（5 秒安裝）
-                </Text>
-              </View>
-              <Text style={styles.siriBoxSub}>
-                免打字！直接喊「嘿 Siri，秒記」說出消費（也能說「12月10號買菜 500」補記過去），也可綁定 iPhone 15 Pro{' '}
-                {iosLang === 'zh' ? '設定 → 動作按鈕' : 'Settings → Action Button'}。
-              </Text>
-              <View style={styles.siriBtnStack}>
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.silentCopyBtn,
-                    pressed && { opacity: 0.85 },
-                  ]}
-                  onPress={() => handleCopySilentUrl('voice')}
-                >
+                <View style={styles.cardHeaderRight}>
+                  {renderChannelStatusPill('siri')}
                   <Ionicons
-                    name={
-                      copiedSilentKind === 'voice'
-                        ? 'checkmark-circle'
-                        : 'copy-outline'
-                    }
-                    size={15}
-                    color="#0F172A"
+                    name={expandedCards.siri ? 'chevron-up' : 'chevron-down'}
+                    size={16}
+                    color="#94A3B8"
                   />
-                  <Text style={styles.silentCopyBtnText}>
-                    {copiedSilentKind === 'voice'
-                      ? '已複製！請接著點下方「步驟 ② 安裝」'
-                      : '步驟 ①：複製專屬語音網址'}
-                  </Text>
-                </Pressable>
+                </View>
+              </Pressable>
 
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.siriInstallBtn,
-                    pressed && { opacity: 0.85 },
-                  ]}
-                  onPress={handleInstallSiriShortcut}
-                >
-                  <Ionicons name="sparkles" size={15} color="#FFFFFF" />
-                  <Text style={styles.siriInstallBtnText}>
-                    步驟 ②：一鍵安裝「秒記」Siri 捷徑（iOS）
+              {expandedCards.siri ? (
+                <View style={styles.cardBodyWrap}>
+                  <Text style={styles.siriBoxSub}>
+                    免打字！直接喊「嘿 Siri，秒記」說出消費（也能說「12月10號買菜 500」補記過去），也可綁定 iPhone 15 Pro{' '}
+                    {iosLang === 'zh' ? '設定 → 動作按鈕' : 'Settings → Action Button'}。
                   </Text>
-                </Pressable>
-              </View>
-              <Text style={styles.siriFootnote}>
-                安裝時會跳出提問框，直接「貼上」剛複製的網址按完成即可！
-              </Text>
+                  <View style={styles.siriBtnStack}>
+                    <Pressable
+                      style={({ pressed }) => [
+                        styles.silentCopyBtn,
+                        pressed && { opacity: 0.85 },
+                      ]}
+                      onPress={() => handleCopySilentUrl('voice')}
+                    >
+                      <Ionicons
+                        name={
+                          copiedSilentKind === 'voice'
+                            ? 'checkmark-circle'
+                            : 'copy-outline'
+                        }
+                        size={15}
+                        color="#0F172A"
+                      />
+                      <Text style={styles.silentCopyBtnText}>
+                        {copiedSilentKind === 'voice'
+                          ? '已複製！請接著點下方「步驟 ② 安裝」'
+                          : '步驟 ①：複製專屬語音網址'}
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      style={({ pressed }) => [
+                        styles.siriInstallBtn,
+                        pressed && { opacity: 0.85 },
+                      ]}
+                      onPress={handleInstallSiriShortcut}
+                    >
+                      <Ionicons name="sparkles" size={15} color="#FFFFFF" />
+                      <Text style={styles.siriInstallBtnText}>
+                        步驟 ②：一鍵安裝「秒記」Siri 捷徑（iOS）
+                      </Text>
+                    </Pressable>
+                  </View>
+                  <View style={styles.cardBottomRow}>
+                    <Text style={[styles.siriFootnote, { flex: 1, marginTop: 0 }]}>
+                      安裝時直接「貼上」剛複製的網址按完成即可！
+                    </Text>
+                    {!autoStatus.siri.active ? (
+                      <Pressable
+                        style={styles.manualDoneBtn}
+                        onPress={() => toggleManualDone('siri')}
+                      >
+                        <Text style={styles.manualDoneBtnText}>
+                          {manualDone.siri ? '取消標記' : '我已設好 ✓'}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                </View>
+              ) : null}
             </View>
 
             {/* Method 2: Bank Email / SMS (LINE Pay Credit Card, Online Shopping) */}
             <View style={styles.emailBox}>
-              <View style={styles.methodTagRow}>
-                <View style={styles.methodTagBlue}>
-                  <Text style={styles.methodTagBlueText}>方式 ②</Text>
-                </View>
-                <Text style={styles.methodTagMeta}>適合 LINE Pay 綁卡、網購、外送</Text>
-              </View>
-              <View style={styles.siriHeaderRow}>
-                <Ionicons name="mail-unread" size={16} color="#93C5FD" />
-                <Text style={styles.siriBoxTitle}>
-                  刷卡通知信自動記帳（5 秒安裝）
-                </Text>
-              </View>
-              <Text style={styles.siriBoxSub}>
-                只要信用卡有開免費消費 Email／簡訊通知，刷 LINE Pay 綁卡、Uber Eats、蝦皮網購就會在背景自動記帳（10 分鐘內自動去重）。
-              </Text>
-              <View style={styles.siriBtnStack}>
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.silentCopyBtnSecondary,
-                    pressed && { opacity: 0.85 },
-                  ]}
-                  onPress={() => handleCopySilentUrl('email')}
-                >
-                  <Ionicons
-                    name={
-                      copiedSilentKind === 'email'
-                        ? 'checkmark-circle'
-                        : 'copy-outline'
-                    }
-                    size={15}
-                    color="#93C5FD"
-                  />
-                  <Text style={styles.silentCopyBtnSecText}>
-                    {copiedSilentKind === 'email'
-                      ? '已複製！請接著點下方「步驟 ② 安裝」'
-                      : '步驟 ①：複製銀行信專用網址'}
-                  </Text>
-                </Pressable>
-
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.bankInstallBtn,
-                    pressed && { opacity: 0.85 },
-                  ]}
-                  onPress={handleInstallBankEmailShortcut}
-                >
-                  <Ionicons name="download-outline" size={15} color="#FFFFFF" />
-                  <Text style={styles.siriInstallBtnText}>
-                    步驟 ②：一鍵安裝「秒記 銀行信」捷徑（iOS）
-                  </Text>
-                </Pressable>
-              </View>
-
               <Pressable
-                style={styles.innerGuideToggle}
-                onPress={() => {
-                  Haptics.selectionAsync();
-                  setShowEmailGuide((v) => !v);
-                }}
+                style={styles.cardCollapseHeader}
+                onPress={() => toggleCardExpanded('email')}
               >
-                <Text style={styles.innerGuideToggleText}>
-                  步驟 ③：裝完怎麼綁定銀行信箱？（{showEmailGuide ? '收合' : '展開看 2 步'}）
-                </Text>
-                <Ionicons
-                  name={showEmailGuide ? 'chevron-up' : 'chevron-down'}
-                  size={15}
-                  color="#93C5FD"
-                />
+                <View style={{ flex: 1 }}>
+                  <View style={styles.methodTagRow}>
+                    <View style={styles.methodTagBlue}>
+                      <Text style={styles.methodTagBlueText}>方式 ②</Text>
+                    </View>
+                    <Text style={styles.methodTagMeta}>
+                      適合 LINE Pay 綁卡、網購、外送
+                    </Text>
+                  </View>
+                  <View style={styles.siriHeaderRow}>
+                    <Ionicons name="mail-unread" size={16} color="#93C5FD" />
+                    <Text style={styles.siriBoxTitle}>刷卡通知信自動記帳</Text>
+                  </View>
+                  {autoStatus.email.active ? (
+                    <Text style={styles.activeMetaLine}>
+                      最近入帳：{formatShortActiveTime(autoStatus.email.lastAt)}
+                      ｜累計 {autoStatus.email.count} 筆
+                    </Text>
+                  ) : manualDone.email ? (
+                    <Text style={styles.doneMetaLine}>
+                      已標記設好（收到第一封刷卡信就會自動亮綠燈）
+                    </Text>
+                  ) : null}
+                </View>
+                <View style={styles.cardHeaderRight}>
+                  {renderChannelStatusPill('email')}
+                  <Ionicons
+                    name={expandedCards.email ? 'chevron-up' : 'chevron-down'}
+                    size={16}
+                    color="#94A3B8"
+                  />
+                </View>
               </Pressable>
 
-              {showEmailGuide ? (
-                <View style={styles.innerGuideBox}>
-                  {iosLang === 'zh' ? (
-                    <>
-                      <Text style={styles.silentGuideStep}>
-                        1. 打開 iPhone「捷徑」→ 底部中間「自動化」→ 右上角「+」→ 選「電子郵件」（或「訊息」）。
+              {expandedCards.email ? (
+                <View style={styles.cardBodyWrap}>
+                  <Text style={styles.siriBoxSub}>
+                    只要信用卡有開免費消費 Email／簡訊通知，刷 LINE Pay 綁卡、Uber Eats、蝦皮網購就會在背景自動記帳（10 分鐘內自動去重）。
+                  </Text>
+                  <View style={styles.siriBtnStack}>
+                    <Pressable
+                      style={({ pressed }) => [
+                        styles.silentCopyBtnSecondary,
+                        pressed && { opacity: 0.85 },
+                      ]}
+                      onPress={() => handleCopySilentUrl('email')}
+                    >
+                      <Ionicons
+                        name={
+                          copiedSilentKind === 'email'
+                            ? 'checkmark-circle'
+                            : 'copy-outline'
+                        }
+                        size={15}
+                        color="#93C5FD"
+                      />
+                      <Text style={styles.silentCopyBtnSecText}>
+                        {copiedSilentKind === 'email'
+                          ? '已複製！請接著點下方「步驟 ② 安裝」'
+                          : '步驟 ①：複製銀行信專用網址'}
                       </Text>
-                      <Text style={styles.silentGuideStep}>
-                        2. 設好銀行寄件人或主旨關鍵字（例如「刷卡」「消費」）→ 選「立即執行」→ 下一步直接點選已裝好的「秒記 銀行信」即完成！
+                    </Pressable>
+
+                    <Pressable
+                      style={({ pressed }) => [
+                        styles.bankInstallBtn,
+                        pressed && { opacity: 0.85 },
+                      ]}
+                      onPress={handleInstallBankEmailShortcut}
+                    >
+                      <Ionicons
+                        name="download-outline"
+                        size={15}
+                        color="#FFFFFF"
+                      />
+                      <Text style={styles.siriInstallBtnText}>
+                        步驟 ②：一鍵安裝「秒記 銀行信」捷徑（iOS）
                       </Text>
-                    </>
-                  ) : (
-                    <>
-                      <Text style={styles.silentGuideStep}>
-                        1. 打開 Shortcuts → 底部中間 Automation → 右上角 + → 選 Email（或 Message）。
-                      </Text>
-                      <Text style={styles.silentGuideStep}>
-                        2. 設定銀行寄件人或主旨關鍵字 → 選 Run Immediately → Next → 直接點選已裝好的「秒記 銀行信」即完成！
-                      </Text>
-                    </>
-                  )}
+                    </Pressable>
+                  </View>
+
+                  <Pressable
+                    style={styles.innerGuideToggle}
+                    onPress={() => {
+                      Haptics.selectionAsync();
+                      setShowEmailGuide((v) => !v);
+                    }}
+                  >
+                    <Text style={styles.innerGuideToggleText}>
+                      步驟 ③：裝完怎麼綁定銀行信箱？（{showEmailGuide ? '收合' : '展開看 2 步'}）
+                    </Text>
+                    <Ionicons
+                      name={showEmailGuide ? 'chevron-up' : 'chevron-down'}
+                      size={15}
+                      color="#93C5FD"
+                    />
+                  </Pressable>
+
+                  {showEmailGuide ? (
+                    <View style={styles.innerGuideBox}>
+                      {iosLang === 'zh' ? (
+                        <>
+                          <Text style={styles.silentGuideStep}>
+                            1. 打開 iPhone「捷徑」→ 底部中間「自動化」→ 右上角「+」→ 選「電子郵件」（或「訊息」）。
+                          </Text>
+                          <Text style={styles.silentGuideStep}>
+                            2. 設好銀行寄件人或主旨關鍵字（例如「刷卡」「消費」）→ 選「立即執行」→ 下一步直接點選已裝好的「秒記 銀行信」即完成！
+                          </Text>
+                        </>
+                      ) : (
+                        <>
+                          <Text style={styles.silentGuideStep}>
+                            1. 打開 Shortcuts → 底部中間 Automation → 右上角 + → 選 Email（或 Message）。
+                          </Text>
+                          <Text style={styles.silentGuideStep}>
+                            2. 設定銀行寄件人或主旨關鍵字 → 選 Run Immediately → Next → 直接點選已裝好的「秒記 銀行信」即完成！
+                          </Text>
+                        </>
+                      )}
+                    </View>
+                  ) : null}
+
+                  {!autoStatus.email.active ? (
+                    <View style={styles.manualDoneRightRow}>
+                      <Pressable
+                        style={styles.manualDoneBtn}
+                        onPress={() => toggleManualDone('email')}
+                      >
+                        <Text style={styles.manualDoneBtnText}>
+                          {manualDone.email ? '取消標記' : '我已設好 ✓'}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  ) : null}
                 </View>
               ) : null}
             </View>
 
             {/* Method 3: Apple Pay NFC Tap (Own Dedicated Card!) */}
             <View style={styles.applePayBox}>
-              <View style={styles.methodTagRow}>
-                <View style={styles.methodTagAmber}>
-                  <Text style={styles.methodTagAmberText}>方式 ③</Text>
+              <Pressable
+                style={styles.cardCollapseHeader}
+                onPress={() => toggleCardExpanded('apple_pay')}
+              >
+                <View style={{ flex: 1 }}>
+                  <View style={styles.methodTagRow}>
+                    <View style={styles.methodTagAmber}>
+                      <Text style={styles.methodTagAmberText}>方式 ③</Text>
+                    </View>
+                    <Text style={styles.methodTagMeta}>
+                      適合超商、全聯、餐廳感應嗶手機
+                    </Text>
+                  </View>
+                  <View style={styles.siriHeaderRow}>
+                    <Ionicons name="card" size={16} color="#FCD34D" />
+                    <Text style={styles.siriBoxTitle}>
+                      Apple Pay 感應嗶卡自動記帳
+                    </Text>
+                  </View>
+                  {autoStatus.apple_pay.active ? (
+                    <Text style={styles.activeMetaLine}>
+                      最近入帳：
+                      {formatShortActiveTime(autoStatus.apple_pay.lastAt)}｜累計{' '}
+                      {autoStatus.apple_pay.count} 筆
+                    </Text>
+                  ) : manualDone.apple_pay ? (
+                    <Text style={styles.doneMetaLine}>
+                      已標記設好（下次出門嗶一次 Apple Pay 就會自動亮綠燈）
+                    </Text>
+                  ) : null}
                 </View>
-                <Text style={styles.methodTagMeta}>適合超商、全聯、餐廳感應嗶手機</Text>
-              </View>
-              <View style={styles.siriHeaderRow}>
-                <Ionicons name="card" size={16} color="#FCD34D" />
-                <Text style={styles.siriBoxTitle}>
-                  Apple Pay 感應嗶卡自動記帳
-                </Text>
-              </View>
-              <Text style={styles.siriBoxSub}>
-                感應刷 Apple Pay 的瞬間，手機直接在背景記下金額與店家（完全不會跳出網頁打斷你）。因 Apple 限制需在手機「
-                {iosLang === 'zh' ? '自動化' : 'Automation'}」內貼入網址設定一次：
-              </Text>
-
-              <Pressable
-                style={({ pressed }) => [
-                  styles.applePayCopyBtn,
-                  pressed && { opacity: 0.85 },
-                ]}
-                onPress={() => handleCopySilentUrl('apple_pay')}
-              >
-                <Ionicons
-                  name={
-                    copiedSilentKind === 'apple_pay'
-                      ? 'checkmark-circle'
-                      : 'copy-outline'
-                  }
-                  size={15}
-                  color="#0F172A"
-                />
-                <Text style={styles.applePayCopyBtnText}>
-                  {copiedSilentKind === 'apple_pay'
-                    ? '已複製！請展開下方步驟貼上'
-                    : '步驟 ①：複製 Apple Pay 專用網址'}
-                </Text>
+                <View style={styles.cardHeaderRight}>
+                  {renderChannelStatusPill('apple_pay')}
+                  <Ionicons
+                    name={
+                      expandedCards.apple_pay ? 'chevron-up' : 'chevron-down'
+                    }
+                    size={16}
+                    color="#94A3B8"
+                  />
+                </View>
               </Pressable>
 
-              <Pressable
-                style={styles.innerGuideToggle}
-                onPress={() => {
-                  Haptics.selectionAsync();
-                  setShowApplePayGuide((v) => !v);
-                }}
-              >
-                <Text style={[styles.innerGuideToggleText, { color: '#FDE68A' }]}>
-                  步驟 ②：看 30 秒設定步驟（{showApplePayGuide ? '收合' : '展開'}）
-                </Text>
-                <Ionicons
-                  name={showApplePayGuide ? 'chevron-up' : 'chevron-down'}
-                  size={15}
-                  color="#FDE68A"
-                />
-              </Pressable>
+              {expandedCards.apple_pay ? (
+                <View style={styles.cardBodyWrap}>
+                  <Text style={styles.siriBoxSub}>
+                    感應刷 Apple Pay 的瞬間，手機直接在背景記下金額與店家（完全不會跳出網頁打斷你）。因 Apple 限制需在手機「
+                    {iosLang === 'zh' ? '自動化' : 'Automation'}」內貼入網址設定一次：
+                  </Text>
 
-              {showApplePayGuide ? (
-                <View style={styles.innerGuideBox}>
-                  {iosLang === 'zh' ? (
-                    <>
-                      <Text style={styles.silentGuideStep}>
-                        1. 打開 iPhone「捷徑」→ 底部中間「自動化」→ 右上角「+」→ 搜尋選「錢包」（舊版 iOS 叫「交易」）。
-                      </Text>
-                      <Text style={styles.silentGuideStep}>
-                        2. 勾選要記帳的信用卡 → 選「立即執行」→「下一步」→「新增空白自動化操作」。
-                      </Text>
-                      <Text style={styles.silentGuideStep}>
-                        3. 搜尋加入「取得 URL 內容」，貼上剛複製的網址 → 點開箭頭把「方法」改 POST、「要求內文」維持 JSON → 新增 2 欄：
-                      </Text>
-                      <Text style={styles.silentGuideSubStep}>
-                        • 左邊填 amount ／ 右邊選 捷徑輸入 → 金額
-                      </Text>
-                      <Text style={styles.silentGuideSubStep}>
-                        • 左邊填 merchant ／ 右邊選 捷徑輸入 → 商家
-                      </Text>
-                      <Text style={styles.silentGuideStep}>
-                        4. 點右上角完成即可！以後嗶卡會在背景靜靜記好帳。
-                      </Text>
-                    </>
-                  ) : (
-                    <>
-                      <Text style={styles.silentGuideStep}>
-                        1. 打開 Shortcuts → 底部中間 Automation → 右上角 + → 搜尋選 Wallet（舊版叫 Transaction）。
-                      </Text>
-                      <Text style={styles.silentGuideStep}>
-                        2. 勾選信用卡 → 選 Run Immediately → Next → Create New Shortcut。
-                      </Text>
-                      <Text style={styles.silentGuideStep}>
-                        3. 加入 Get Contents of URL，貼上剛複製的網址 → 點開箭頭把 Method 改 POST、Request Body 維持 JSON → 新增 2 欄：
-                      </Text>
-                      <Text style={styles.silentGuideSubStep}>
-                        • Key 填 amount ／ Value 選 Shortcut Input → Amount
-                      </Text>
-                      <Text style={styles.silentGuideSubStep}>
-                        • Key 填 merchant ／ Value 選 Shortcut Input → Merchant
-                      </Text>
-                      <Text style={styles.silentGuideStep}>
-                        4. 點右上角 ✓ 完成！以後嗶卡會在背景自動記好帳。
-                      </Text>
-                    </>
-                  )}
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.applePayCopyBtn,
+                      pressed && { opacity: 0.85 },
+                    ]}
+                    onPress={() => handleCopySilentUrl('apple_pay')}
+                  >
+                    <Ionicons
+                      name={
+                        copiedSilentKind === 'apple_pay'
+                          ? 'checkmark-circle'
+                          : 'copy-outline'
+                      }
+                      size={15}
+                      color="#0F172A"
+                    />
+                    <Text style={styles.applePayCopyBtnText}>
+                      {copiedSilentKind === 'apple_pay'
+                        ? '已複製！請展開下方步驟貼上'
+                        : '步驟 ①：複製 Apple Pay 專用網址'}
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    style={styles.innerGuideToggle}
+                    onPress={() => {
+                      Haptics.selectionAsync();
+                      setShowApplePayGuide((v) => !v);
+                    }}
+                  >
+                    <Text
+                      style={[styles.innerGuideToggleText, { color: '#FDE68A' }]}
+                    >
+                      步驟 ②：看 30 秒設定步驟（{showApplePayGuide ? '收合' : '展開'}）
+                    </Text>
+                    <Ionicons
+                      name={showApplePayGuide ? 'chevron-up' : 'chevron-down'}
+                      size={15}
+                      color="#FDE68A"
+                    />
+                  </Pressable>
+
+                  {showApplePayGuide ? (
+                    <View style={styles.innerGuideBox}>
+                      {iosLang === 'zh' ? (
+                        <>
+                          <Text style={styles.silentGuideStep}>
+                            1. 打開 iPhone「捷徑」→ 底部中間「自動化」→ 右上角「+」→ 搜尋選「錢包」（舊版 iOS 叫「交易」）。
+                          </Text>
+                          <Text style={styles.silentGuideStep}>
+                            2. 勾選要記帳的信用卡 → 選「立即執行」→「下一步」→「新增空白自動化操作」。
+                          </Text>
+                          <Text style={styles.silentGuideStep}>
+                            3. 搜尋加入「取得 URL 內容」，貼上剛複製的網址 → 點開箭頭把「方法」改 POST、「要求內文」維持 JSON → 新增 2 欄：
+                          </Text>
+                          <Text style={styles.silentGuideSubStep}>
+                            • 左邊填 amount ／ 右邊選 捷徑輸入 → 金額
+                          </Text>
+                          <Text style={styles.silentGuideSubStep}>
+                            • 左邊填 merchant ／ 右邊選 捷徑輸入 → 商家
+                          </Text>
+                          <Text style={styles.silentGuideStep}>
+                            4. 點右上角完成即可！以後嗶卡會在背景靜靜記好帳。
+                          </Text>
+                        </>
+                      ) : (
+                        <>
+                          <Text style={styles.silentGuideStep}>
+                            1. 打開 Shortcuts → 底部中間 Automation → 右上角 + → 搜尋選 Wallet（舊版叫 Transaction）。
+                          </Text>
+                          <Text style={styles.silentGuideStep}>
+                            2. 勾選信用卡 → 選 Run Immediately → Next → Create New Shortcut。
+                          </Text>
+                          <Text style={styles.silentGuideStep}>
+                            3. 加入 Get Contents of URL，貼上剛複製的網址 → 點開箭頭把 Method 改 POST、Request Body 維持 JSON → 新增 2 欄：
+                          </Text>
+                          <Text style={styles.silentGuideSubStep}>
+                            • Key 填 amount ／ Value 選 Shortcut Input → Amount
+                          </Text>
+                          <Text style={styles.silentGuideSubStep}>
+                            • Key 填 merchant ／ Value 選 Shortcut Input → Merchant
+                          </Text>
+                          <Text style={styles.silentGuideStep}>
+                            4. 點右上角 ✓ 完成！以後嗶卡會在背景自動記好帳。
+                          </Text>
+                        </>
+                      )}
+                    </View>
+                  ) : null}
+
+                  {!autoStatus.apple_pay.active ? (
+                    <View style={styles.manualDoneRightRow}>
+                      <Pressable
+                        style={styles.manualDoneBtn}
+                        onPress={() => toggleManualDone('apple_pay')}
+                      >
+                        <Text style={styles.manualDoneBtnText}>
+                          {manualDone.apple_pay ? '取消標記' : '我已設好 ✓'}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  ) : null}
                 </View>
               ) : null}
             </View>
@@ -1646,6 +1921,106 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     color: '#64748B',
+  },
+  cardCollapseHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  cardHeaderRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 2,
+  },
+  cardBodyWrap: {
+    marginTop: 8,
+  },
+  statusPillActive: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(52, 211, 153, 0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(52, 211, 153, 0.45)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  statusDotGreen: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#34D399',
+  },
+  statusPillActiveText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#6EE7B7',
+  },
+  statusPillDone: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: 'rgba(147, 197, 253, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(147, 197, 253, 0.35)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  statusPillDoneText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#93C5FD',
+  },
+  statusPillIdle: {
+    backgroundColor: 'rgba(148, 163, 184, 0.14)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  statusPillIdleText: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    color: '#94A3B8',
+  },
+  activeMetaLine: {
+    fontSize: 11.5,
+    color: '#6EE7B7',
+    fontWeight: '600',
+    marginTop: 4,
+  },
+  doneMetaLine: {
+    fontSize: 11,
+    color: '#93C5FD',
+    marginTop: 4,
+  },
+  cardBottomRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginTop: 8,
+  },
+  manualDoneRightRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    marginTop: 10,
+  },
+  manualDoneBtn: {
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.18)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  manualDoneBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#E2E8F0',
   },
   bankInstallBtn: {
     flexDirection: 'row',

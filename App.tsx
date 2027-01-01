@@ -42,6 +42,7 @@ import {
   trackEvent,
 } from './src/utils/analytics';
 import {
+  fetchAutomationStatus,
   syncInboxTransactions,
   updateUserPassword,
 } from './src/utils/cloudSync';
@@ -121,7 +122,17 @@ function MainApp() {
   const [guideVisible, setGuideVisible] = useState(false);
   const [installModalVisible, setInstallModalVisible] = useState(false);
   const [isCloudSignedIn, setIsCloudSignedIn] = useState(false);
+  const [automationActiveCount, setAutomationActiveCount] = useState(0);
   const [openImportTrigger, setOpenImportTrigger] = useState(0);
+
+  const refreshAutomationCount = useCallback(async () => {
+    try {
+      const status = await fetchAutomationStatus();
+      setAutomationActiveCount(status.activeCount);
+    } catch {
+      // ignore
+    }
+  }, []);
   const [openCloudTrigger, setOpenCloudTrigger] = useState(0);
   const pwaInstall = usePwaInstall();
 
@@ -240,6 +251,7 @@ function MainApp() {
       setIsCloudSignedIn(Boolean(uid));
       if (uid) {
         identifyAnalyticsUser(uid);
+        void refreshAutomationCount();
       }
     });
     const { data: listener } = supabase.auth.onAuthStateChange(
@@ -248,11 +260,13 @@ function MainApp() {
         setIsCloudSignedIn(Boolean(uid));
         if (uid) {
           identifyAnalyticsUser(uid);
+          void refreshAutomationCount();
           if (event === 'SIGNED_IN') {
             void runInboxSync();
           }
         } else {
           setAnalyticsUserId(null);
+          setAutomationActiveCount(0);
         }
         if (event === 'PASSWORD_RECOVERY') {
           setRecoveryOpen(true);
@@ -262,7 +276,13 @@ function MainApp() {
     return () => {
       listener.subscription.unsubscribe();
     };
-  }, [runInboxSync]);
+  }, [runInboxSync, refreshAutomationCount]);
+
+  useEffect(() => {
+    if (guideVisible && isCloudSignedIn) {
+      void refreshAutomationCount();
+    }
+  }, [guideVisible, isCloudSignedIn, refreshAutomationCount]);
 
   // App 啟動與切回前景時，自動同步雲端「背景靜默入帳」收件匣
   useEffect(() => {
@@ -611,6 +631,7 @@ function MainApp() {
         onNavigateTarget={handleGuideNavigate}
         canShowInstall={pwaInstall.canShowInstall}
         isSignedIn={isCloudSignedIn}
+        automationActiveCount={automationActiveCount}
         onPressInstallPwa={handlePressInstallPwa}
       />
 

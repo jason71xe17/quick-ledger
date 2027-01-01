@@ -24,6 +24,7 @@ interface FeatureGuideModalProps {
   onNavigateTarget: (target: GuideActionTarget) => void;
   canShowInstall?: boolean;
   isSignedIn?: boolean;
+  automationActiveCount?: number;
   onPressInstallPwa?: () => void;
 }
 
@@ -109,6 +110,7 @@ export const FeatureGuideModal: React.FC<FeatureGuideModalProps> = ({
   onNavigateTarget,
   canShowInstall = false,
   isSignedIn = false,
+  automationActiveCount = 0,
   onPressInstallPwa,
 }) => {
   const handleSelect = (target: GuideActionTarget) => {
@@ -243,17 +245,37 @@ export const FeatureGuideModal: React.FC<FeatureGuideModalProps> = ({
               ]}
               onPress={() => handleSelect('siri')}
             >
-              <View style={styles.checkNum}>
-                <Text style={styles.checkNumText}>3</Text>
+              <View
+                style={[
+                  styles.checkNum,
+                  automationActiveCount > 0 && styles.checkNumDone,
+                ]}
+              >
+                {automationActiveCount > 0 ? (
+                  <Ionicons name="checkmark" size={13} color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.checkNumText}>3</Text>
+                )}
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.checkLabel}>
+                <Text
+                  style={[
+                    styles.checkLabel,
+                    automationActiveCount > 0 && styles.checkLabelDone,
+                  ]}
+                >
                   挑選 Siri／銀行信／Apple Pay 自動記帳
                 </Text>
               </View>
-              <View style={styles.checkActionPillPrimary}>
-                <Text style={styles.checkActionTextPrimary}>去設定 →</Text>
-              </View>
+              {automationActiveCount > 0 ? (
+                <Text style={styles.checkDoneBadge}>
+                  已啟用 {automationActiveCount}/3 ›
+                </Text>
+              ) : (
+                <View style={styles.checkActionPillPrimary}>
+                  <Text style={styles.checkActionTextPrimary}>去設定 →</Text>
+                </View>
+              )}
             </Pressable>
           </View>
 

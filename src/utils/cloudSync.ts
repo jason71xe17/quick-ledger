@@ -333,7 +333,7 @@ export async function testSilentCapture(
     body: JSON.stringify({
       token,
       text: sampleText,
-      source: 'voice_shortcut',
+      source: 'test_button',
     }),
   });
   const data = (await res.json().catch(() => ({}))) as {
@@ -345,4 +345,77 @@ export async function testSilentCapture(
     throw new Error(data.error || '背景入帳測試失敗');
   }
   return { ok: true, message: data.message || '已成功寫入雲端收件匣' };
+}
+
+export interface ChannelStatusInfo {
+  active: boolean;
+  count: number;
+  lastAt: string | null;
+}
+
+export interface AutomationChannelStatus {
+  siri: ChannelStatusInfo;
+  email: ChannelStatusInfo;
+  apple_pay: ChannelStatusInfo;
+  activeCount: number;
+}
+
+const EMPTY_AUTOMATION_STATUS: AutomationChannelStatus = {
+  siri: { active: false, count: 0, lastAt: null },
+  email: { active: false, count: 0, lastAt: null },
+  apple_pay: { active: false, count: 0, lastAt: null },
+  activeCount: 0,
+};
+
+/**
+ * 查詢雲端 inbox_transactions，自動偵測 Siri / 銀行信 / Apple Pay 是否已有真實入帳紀錄
+ */
+export async function fetchAutomationStatus(): Promise<AutomationChannelStatus> {
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  const userId = session?.user?.id;
+  if (!userId) return EMPTY_AUTOMATION_STATUS;
+
+  const { data: rows, error } = await supabase
+    .from('inbox_transactions')
+    .select('source, created_at')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .limit(200);
+
+  if (error || !rows || rows.length === 0) {
+    return EMPTY_AUTOMATION_STATUS;
+  }
+
+  const siri: ChannelStatusInfo = { active: false, count: 0, lastAt: null };
+  const email: ChannelStatusInfo = { active: false, count: 0, lastAt: null };
+  const apple_pay: ChannelStatusInfo = { active: false, count: 0, lastAt: null };
+
+  for (const row of rows) {
+    const src = String(row.source ?? '').toLowerCase();
+    const ts = row.created_at ?? null;
+    if (src === 'test_button') continue;
+
+    if (src.includes('siri') || src.includes('voice_shortcut')) {
+      siri.active = true;
+      siri.count += 1;
+      if (!siri.lastAt) siri.lastAt = ts;
+    }
+    if (src.includes('email') || src.includes('sms')) {
+      email.active = true;
+      email.count += 1;
+      if (!email.lastAt) email.lastAt = ts;
+    }
+    if (src.includes('apple_pay')) {
+      apple_pay.active = true;
+      apple_pay.count += 1;
+      if (!apple_pay.lastAt) apple_pay.lastAt = ts;
+    }
+  }
+
+  const activeCount = [siri.active, email.active, apple_pay.active].filter(
+    Boolean
+  ).length;
+  return { siri, email, apple_pay, activeCount };
 }
