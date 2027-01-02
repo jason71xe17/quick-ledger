@@ -4,6 +4,7 @@ import {
   BillingCycle,
   CategorySummary,
   DailyTotal,
+  DcaBuyMode,
   DcaPlan,
   DcaStatus,
   DividendFrequency,
@@ -132,6 +133,11 @@ export async function initDatabase(): Promise<void> {
       amount REAL NOT NULL,
       fee REAL NOT NULL DEFAULT 1,
       deduct_days TEXT NOT NULL DEFAULT '6',
+      buy_mode TEXT NOT NULL DEFAULT 'whole_shares',
+      total_shares REAL NOT NULL DEFAULT 0,
+      last_price REAL NOT NULL DEFAULT 0,
+      last_price_currency TEXT NOT NULL DEFAULT 'TWD',
+      last_price_updated_at TEXT DEFAULT '',
       total_invested REAL NOT NULL DEFAULT 0,
       invested_count INTEGER NOT NULL DEFAULT 0,
       is_active INTEGER NOT NULL DEFAULT 1,
@@ -243,6 +249,31 @@ export async function initDatabase(): Promise<void> {
   }
   if (!dcaCols.some((c) => c.name === 'ended_at')) {
     await db.execAsync(`ALTER TABLE dca_plans ADD COLUMN ended_at TEXT DEFAULT '';`);
+  }
+  if (!dcaCols.some((c) => c.name === 'buy_mode')) {
+    await db.execAsync(
+      `ALTER TABLE dca_plans ADD COLUMN buy_mode TEXT NOT NULL DEFAULT 'whole_shares';`
+    );
+  }
+  if (!dcaCols.some((c) => c.name === 'total_shares')) {
+    await db.execAsync(
+      `ALTER TABLE dca_plans ADD COLUMN total_shares REAL NOT NULL DEFAULT 0;`
+    );
+  }
+  if (!dcaCols.some((c) => c.name === 'last_price')) {
+    await db.execAsync(
+      `ALTER TABLE dca_plans ADD COLUMN last_price REAL NOT NULL DEFAULT 0;`
+    );
+  }
+  if (!dcaCols.some((c) => c.name === 'last_price_currency')) {
+    await db.execAsync(
+      `ALTER TABLE dca_plans ADD COLUMN last_price_currency TEXT NOT NULL DEFAULT 'TWD';`
+    );
+  }
+  if (!dcaCols.some((c) => c.name === 'last_price_updated_at')) {
+    await db.execAsync(
+      `ALTER TABLE dca_plans ADD COLUMN last_price_updated_at TEXT DEFAULT '';`
+    );
   }
 
   // 相容升級 stock_dividends：補上 shares 股數欄位並將舊 lots 轉換為 shares
@@ -1145,6 +1176,11 @@ export async function getAllDcaPlans(): Promise<DcaPlan[]> {
   const db = await getDatabase();
   return db.getAllAsync<DcaPlan>(
     `SELECT id, symbol, name, broker, amount, fee, deduct_days,
+            COALESCE(buy_mode, 'whole_shares') AS buy_mode,
+            COALESCE(total_shares, 0) AS total_shares,
+            COALESCE(last_price, 0) AS last_price,
+            COALESCE(last_price_currency, 'TWD') AS last_price_currency,
+            COALESCE(last_price_updated_at, '') AS last_price_updated_at,
             total_invested, invested_count, is_active,
             COALESCE(status, CASE WHEN is_active = 1 THEN 'active' ELSE 'paused' END) AS status,
             COALESCE(ended_at, '') AS ended_at,
@@ -1161,6 +1197,11 @@ export async function addDcaPlan(input: {
   amount: number;
   fee?: number;
   deduct_days: string;
+  buy_mode?: DcaBuyMode;
+  total_shares?: number;
+  last_price?: number;
+  last_price_currency?: string;
+  last_price_updated_at?: string;
   total_invested?: number;
   invested_count?: number;
   note?: string;
@@ -1169,14 +1210,20 @@ export async function addDcaPlan(input: {
   const result = await db.runAsync(
     `INSERT INTO dca_plans (
        symbol, name, broker, amount, fee, deduct_days,
+       buy_mode, total_shares, last_price, last_price_currency, last_price_updated_at,
        total_invested, invested_count, is_active, note
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
     input.symbol.trim().toUpperCase(),
     input.name.trim(),
     (input.broker ?? '').trim(),
     input.amount,
     Math.max(0, Math.round(input.fee ?? 1)),
     input.deduct_days.trim() || '6',
+    input.buy_mode ?? 'whole_shares',
+    Math.max(0, Number(input.total_shares ?? 0) || 0),
+    Math.max(0, Number(input.last_price ?? 0) || 0),
+    (input.last_price_currency ?? 'TWD').trim() || 'TWD',
+    (input.last_price_updated_at ?? '').trim(),
     Math.max(0, Math.round(input.total_invested ?? 0)),
     Math.max(0, Math.round(input.invested_count ?? 0)),
     (input.note ?? '').trim()
@@ -1193,6 +1240,11 @@ export async function updateDcaPlan(
     amount: number;
     fee: number;
     deduct_days: string;
+    buy_mode?: DcaBuyMode;
+    total_shares?: number;
+    last_price?: number;
+    last_price_currency?: string;
+    last_price_updated_at?: string;
     total_invested: number;
     invested_count: number;
     note: string;
@@ -1202,7 +1254,9 @@ export async function updateDcaPlan(
   await db.runAsync(
     `UPDATE dca_plans
      SET symbol = ?, name = ?, broker = ?, amount = ?, fee = ?,
-         deduct_days = ?, total_invested = ?, invested_count = ?, note = ?
+         deduct_days = ?, buy_mode = ?, total_shares = ?,
+         last_price = ?, last_price_currency = ?, last_price_updated_at = ?,
+         total_invested = ?, invested_count = ?, note = ?
      WHERE id = ?`,
     input.symbol.trim().toUpperCase(),
     input.name.trim(),
@@ -1210,9 +1264,34 @@ export async function updateDcaPlan(
     input.amount,
     Math.max(0, Math.round(input.fee)),
     input.deduct_days.trim() || '6',
+    input.buy_mode ?? 'whole_shares',
+    Math.max(0, Number(input.total_shares ?? 0) || 0),
+    Math.max(0, Number(input.last_price ?? 0) || 0),
+    (input.last_price_currency ?? 'TWD').trim() || 'TWD',
+    (input.last_price_updated_at ?? '').trim(),
     Math.max(0, Math.round(input.total_invested)),
     Math.max(0, Math.round(input.invested_count)),
     input.note.trim(),
+    id
+  );
+}
+
+export async function updateDcaPlanPrice(
+  id: number,
+  input: {
+    last_price: number;
+    last_price_currency?: string;
+    last_price_updated_at?: string;
+  }
+): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(
+    `UPDATE dca_plans
+     SET last_price = ?, last_price_currency = ?, last_price_updated_at = ?
+     WHERE id = ?`,
+    Math.max(0, Number(input.last_price) || 0),
+    (input.last_price_currency ?? 'TWD').trim() || 'TWD',
+    (input.last_price_updated_at ?? getLocalISOTimestamp()).trim(),
     id
   );
 }
@@ -1251,23 +1330,68 @@ export async function deleteDcaPlan(id: number): Promise<void> {
   await db.runAsync(`DELETE FROM dca_plans WHERE id = ?`, id);
 }
 
-export async function logDcaExecution(plan: DcaPlan): Promise<void> {
+export async function logDcaExecution(
+  plan: DcaPlan,
+  override?: {
+    actualStockCost: number;
+    fee: number;
+    sharesBought: number;
+    executionPrice?: number;
+  }
+): Promise<void> {
   const db = await getDatabase();
-  const totalOut = Math.round(plan.amount + Math.max(0, plan.fee));
+  const actualStockCost = Math.max(
+    0,
+    Math.round(override ? override.actualStockCost : plan.amount)
+  );
+  const fee = Math.max(0, Math.round(override ? override.fee : plan.fee));
+  const sharesBought = Math.max(
+    0,
+    Number(override ? override.sharesBought : 0) || 0
+  );
+  const execPrice =
+    override?.executionPrice && override.executionPrice > 0
+      ? override.executionPrice
+      : plan.last_price;
+  const totalOut = actualStockCost + fee;
+
+  const detailParts: string[] = [];
+  if (sharesBought > 0) {
+    const shareStr = Number.isInteger(sharesBought)
+      ? `${sharesBought} 股`
+      : `${Math.round(sharesBought * 10000) / 10000} 股`;
+    detailParts.push(
+      execPrice > 0 ? `${shareStr} @ ${execPrice}` : shareStr
+    );
+  }
+  if (fee > 0) {
+    detailParts.push(`含手續費 ${fee}`);
+  }
+  const detailText =
+    detailParts.length > 0 ? `（${detailParts.join(' · ')}）` : '';
+
   await db.withTransactionAsync(async () => {
     await db.runAsync(
       `INSERT INTO transactions (amount, type, category, note, created_at, source)
        VALUES (?, 'expense', 'investment', ?, ?, 'dca')`,
       totalOut,
-      `定期定額 ${plan.symbol} ${plan.name}${plan.fee > 0 ? `（含手續費 ${plan.fee}）` : ''}`,
+      `定期定額 ${plan.symbol} ${plan.name}${detailText}`,
       getLocalISOTimestamp()
     );
     await db.runAsync(
       `UPDATE dca_plans
        SET total_invested = total_invested + ?,
-           invested_count = invested_count + 1
+           invested_count = invested_count + 1,
+           total_shares = COALESCE(total_shares, 0) + ?,
+           last_price = CASE WHEN ? > 0 THEN ? ELSE last_price END,
+           last_price_updated_at = CASE WHEN ? > 0 THEN ? ELSE last_price_updated_at END
        WHERE id = ?`,
-      Math.round(plan.amount),
+      actualStockCost,
+      sharesBought,
+      execPrice,
+      execPrice,
+      execPrice,
+      getLocalISOTimestamp(),
       plan.id
     );
   });
@@ -1665,6 +1789,11 @@ export interface QuickLedgerBackupPayload {
       amount: number;
       fee: number;
       deduct_days: string;
+      buy_mode?: string;
+      total_shares?: number;
+      last_price?: number;
+      last_price_currency?: string;
+      last_price_updated_at?: string;
       total_invested: number;
       invested_count: number;
       is_active: number;
@@ -1787,6 +1916,11 @@ export async function exportFullBackupPayload(): Promise<QuickLedgerBackupPayloa
         amount: number;
         fee: number;
         deduct_days: string;
+        buy_mode: string;
+        total_shares: number;
+        last_price: number;
+        last_price_currency: string;
+        last_price_updated_at: string;
         total_invested: number;
         invested_count: number;
         is_active: number;
@@ -1795,6 +1929,11 @@ export async function exportFullBackupPayload(): Promise<QuickLedgerBackupPayloa
         note: string;
       }>(
         `SELECT symbol, name, broker, amount, fee, deduct_days,
+                COALESCE(buy_mode, 'whole_shares') AS buy_mode,
+                COALESCE(total_shares, 0) AS total_shares,
+                COALESCE(last_price, 0) AS last_price,
+                COALESCE(last_price_currency, 'TWD') AS last_price_currency,
+                COALESCE(last_price_updated_at, '') AS last_price_updated_at,
                 total_invested, invested_count, is_active,
                 COALESCE(status, CASE WHEN is_active = 1 THEN 'active' ELSE 'paused' END) AS status,
                 COALESCE(ended_at, '') AS ended_at,
@@ -1969,14 +2108,20 @@ export async function restoreFullBackupPayload(
       await db.runAsync(
         `INSERT INTO dca_plans (
            symbol, name, broker, amount, fee, deduct_days,
+           buy_mode, total_shares, last_price, last_price_currency, last_price_updated_at,
            total_invested, invested_count, is_active, status, ended_at, note
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         plan.symbol,
         plan.name,
         plan.broker || '',
         plan.amount,
         plan.fee ?? 1,
         plan.deduct_days || '6',
+        plan.buy_mode || 'whole_shares',
+        plan.total_shares ?? 0,
+        plan.last_price ?? 0,
+        plan.last_price_currency || 'TWD',
+        plan.last_price_updated_at || '',
         plan.total_invested ?? 0,
         plan.invested_count ?? 0,
         plan.is_active ?? 1,

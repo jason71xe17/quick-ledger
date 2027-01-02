@@ -3,6 +3,7 @@ import {
   BillingCycle,
   CategorySummary,
   DailyTotal,
+  DcaBuyMode,
   DcaPlan,
   DcaStatus,
   DividendFrequency,
@@ -110,6 +111,11 @@ export interface QuickLedgerBackupPayload {
       amount: number;
       fee: number;
       deduct_days: string;
+      buy_mode?: string;
+      total_shares?: number;
+      last_price?: number;
+      last_price_currency?: string;
+      last_price_updated_at?: string;
       total_invested: number;
       invested_count: number;
       is_active: number;
@@ -925,6 +931,11 @@ export async function getAllDcaPlans(): Promise<DcaPlan[]> {
   return [...store.dca_plans]
     .map((p) => ({
       ...p,
+      buy_mode: p.buy_mode ?? 'whole_shares',
+      total_shares: Number(p.total_shares ?? 0) || 0,
+      last_price: Number(p.last_price ?? 0) || 0,
+      last_price_currency: p.last_price_currency || 'TWD',
+      last_price_updated_at: p.last_price_updated_at ?? '',
       status: p.status ?? (p.is_active === 1 ? 'active' : 'paused'),
       ended_at: p.ended_at ?? '',
     }))
@@ -938,6 +949,11 @@ export async function addDcaPlan(input: {
   amount: number;
   fee?: number;
   deduct_days: string;
+  buy_mode?: DcaBuyMode;
+  total_shares?: number;
+  last_price?: number;
+  last_price_currency?: string;
+  last_price_updated_at?: string;
   total_invested?: number;
   invested_count?: number;
   note?: string;
@@ -952,6 +968,11 @@ export async function addDcaPlan(input: {
     amount: input.amount,
     fee: Math.max(0, Math.round(input.fee ?? 1)),
     deduct_days: input.deduct_days.trim() || '6',
+    buy_mode: input.buy_mode ?? 'whole_shares',
+    total_shares: Math.max(0, Number(input.total_shares ?? 0) || 0),
+    last_price: Math.max(0, Number(input.last_price ?? 0) || 0),
+    last_price_currency: (input.last_price_currency ?? 'TWD').trim() || 'TWD',
+    last_price_updated_at: (input.last_price_updated_at ?? '').trim(),
     total_invested: Math.max(0, Math.round(input.total_invested ?? 0)),
     invested_count: Math.max(0, Math.round(input.invested_count ?? 0)),
     is_active: 1,
@@ -972,6 +993,11 @@ export async function updateDcaPlan(
     amount: number;
     fee: number;
     deduct_days: string;
+    buy_mode?: DcaBuyMode;
+    total_shares?: number;
+    last_price?: number;
+    last_price_currency?: string;
+    last_price_updated_at?: string;
     total_invested: number;
     invested_count: number;
     note: string;
@@ -986,9 +1012,39 @@ export async function updateDcaPlan(
     plan.amount = input.amount;
     plan.fee = Math.max(0, Math.round(input.fee));
     plan.deduct_days = input.deduct_days.trim() || '6';
+    plan.buy_mode = input.buy_mode ?? plan.buy_mode ?? 'whole_shares';
+    plan.total_shares = Math.max(0, Number(input.total_shares ?? plan.total_shares ?? 0) || 0);
+    plan.last_price = Math.max(0, Number(input.last_price ?? plan.last_price ?? 0) || 0);
+    plan.last_price_currency =
+      (input.last_price_currency ?? plan.last_price_currency ?? 'TWD').trim() ||
+      'TWD';
+    plan.last_price_updated_at =
+      (input.last_price_updated_at ?? plan.last_price_updated_at ?? '').trim();
     plan.total_invested = Math.max(0, Math.round(input.total_invested));
     plan.invested_count = Math.max(0, Math.round(input.invested_count));
     plan.note = input.note.trim();
+    writeStore(store);
+  }
+}
+
+export async function updateDcaPlanPrice(
+  id: number,
+  input: {
+    last_price: number;
+    last_price_currency?: string;
+    last_price_updated_at?: string;
+  }
+): Promise<void> {
+  const store = readStore();
+  const plan = store.dca_plans.find((p) => p.id === id);
+  if (plan) {
+    plan.last_price = Math.max(0, Number(input.last_price) || 0);
+    plan.last_price_currency =
+      (input.last_price_currency ?? plan.last_price_currency ?? 'TWD').trim() ||
+      'TWD';
+    plan.last_price_updated_at = (
+      input.last_price_updated_at ?? getLocalISOTimestamp()
+    ).trim();
     writeStore(store);
   }
 }
@@ -1027,23 +1083,65 @@ export async function deleteDcaPlan(id: number): Promise<void> {
   writeStore(store);
 }
 
-export async function logDcaExecution(plan: DcaPlan): Promise<void> {
+export async function logDcaExecution(
+  plan: DcaPlan,
+  override?: {
+    actualStockCost: number;
+    fee: number;
+    sharesBought: number;
+    executionPrice?: number;
+  }
+): Promise<void> {
   const store = readStore();
-  const totalOut = Math.round(plan.amount + Math.max(0, plan.fee));
+  const actualStockCost = Math.max(
+    0,
+    Math.round(override ? override.actualStockCost : plan.amount)
+  );
+  const fee = Math.max(0, Math.round(override ? override.fee : plan.fee));
+  const sharesBought = Math.max(
+    0,
+    Number(override ? override.sharesBought : 0) || 0
+  );
+  const execPrice =
+    override?.executionPrice && override.executionPrice > 0
+      ? override.executionPrice
+      : plan.last_price;
+  const totalOut = actualStockCost + fee;
+
+  const detailParts: string[] = [];
+  if (sharesBought > 0) {
+    const shareStr = Number.isInteger(sharesBought)
+      ? `${sharesBought} 股`
+      : `${Math.round(sharesBought * 10000) / 10000} 股`;
+    detailParts.push(
+      execPrice > 0 ? `${shareStr} @ ${execPrice}` : shareStr
+    );
+  }
+  if (fee > 0) {
+    detailParts.push(`含手續費 ${fee}`);
+  }
+  const detailText =
+    detailParts.length > 0 ? `（${detailParts.join(' · ')}）` : '';
+
   store.transactions.push({
     id: store.nextId++,
     amount: totalOut,
     type: 'expense',
     category: 'investment',
-    note: `定期定額 ${plan.symbol} ${plan.name}${plan.fee > 0 ? `（含手續費 ${plan.fee}）` : ''}`,
+    note: `定期定額 ${plan.symbol} ${plan.name}${detailText}`,
     created_at: getLocalISOTimestamp(),
     external_id: null,
     source: 'dca',
   });
   const target = store.dca_plans.find((p) => p.id === plan.id);
   if (target) {
-    target.total_invested += Math.round(plan.amount);
+    target.total_invested += actualStockCost;
     target.invested_count += 1;
+    target.total_shares = Math.round(((target.total_shares ?? 0) + sharesBought) * 10000) / 10000;
+    if (execPrice > 0) {
+      target.last_price = execPrice;
+      target.last_price_updated_at = getLocalISOTimestamp();
+    }
   }
   writeStore(store);
 }
@@ -1417,6 +1515,11 @@ export async function exportFullBackupPayload(): Promise<QuickLedgerBackupPayloa
         amount: p.amount,
         fee: p.fee,
         deduct_days: p.deduct_days,
+        buy_mode: p.buy_mode ?? 'whole_shares',
+        total_shares: p.total_shares ?? 0,
+        last_price: p.last_price ?? 0,
+        last_price_currency: p.last_price_currency || 'TWD',
+        last_price_updated_at: p.last_price_updated_at ?? '',
         total_invested: p.total_invested,
         invested_count: p.invested_count,
         is_active: p.is_active,
@@ -1529,6 +1632,11 @@ export async function restoreFullBackupPayload(
       amount: p.amount,
       fee: p.fee ?? 1,
       deduct_days: p.deduct_days || '6',
+      buy_mode: (p.buy_mode as DcaBuyMode) || 'whole_shares',
+      total_shares: p.total_shares ?? 0,
+      last_price: p.last_price ?? 0,
+      last_price_currency: p.last_price_currency || 'TWD',
+      last_price_updated_at: p.last_price_updated_at || '',
       total_invested: p.total_invested ?? 0,
       invested_count: p.invested_count ?? 0,
       is_active: p.is_active ?? 1,

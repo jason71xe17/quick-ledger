@@ -14,6 +14,8 @@ export type LoanStatus = 'active' | 'paused' | 'paid_off' | 'refinanced';
 
 export type DcaStatus = 'active' | 'paused' | 'stopped';
 
+export type DcaBuyMode = 'whole_shares' | 'exact_amount';
+
 export type FixedIncomeType =
   | 'rent_house'
   | 'rent_parking'
@@ -147,9 +149,14 @@ export interface DcaPlan {
   symbol: string;
   name: string;
   broker: string;
-  amount: number; // 每次扣款金額
+  amount: number; // 每次設定扣款上限金額
   fee: number; // 單次手續費 (台灣定期定額常見 1 元)
   deduct_days: string; // 每月扣款日，逗號分隔，例如 "6" 或 "6,16,26"
+  buy_mode: DcaBuyMode; // 'whole_shares' 台股整股(不超扣) | 'exact_amount' 足額扣款(美股/基金)
+  total_shares: number; // 累計持有股數（支援小數點）
+  last_price: number; // 最新查詢/成交市價（0 = 尚未取得）
+  last_price_currency: string; // 幣別（'TWD' | 'USD'）
+  last_price_updated_at: string; // 最後查價時間 ISO
   total_invested: number; // 累計已投入金額
   invested_count: number; // 已扣款次數
   is_active: number; // 1 = 啟用, 0 = 暫停/終止
