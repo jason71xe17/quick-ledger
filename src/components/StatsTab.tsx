@@ -42,6 +42,7 @@ import {
   shiftYearMonth,
 } from '../utils/date';
 import { CloudAccountCard } from './CloudAccountCard';
+import { FontSizeSettingsCard } from './FontSizeControl';
 import { ImportTab } from './ImportTab';
 
 interface StatsTabProps {
@@ -539,6 +540,9 @@ export const StatsTab: React.FC<StatsTabProps> = ({
           </Text>
         </View>
       </View>
+
+      {/* Font Size (Senior-Friendly) Settings Card */}
+      <FontSizeSettingsCard />
 
       {/* Optional Cloud Account & Sync (Supabase Email OTP) */}
       <CloudAccountCard onDataRestored={onDataChanged} />

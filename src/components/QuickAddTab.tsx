@@ -34,7 +34,9 @@ import { Transaction, TransactionType } from '../types';
 import { trackEvent } from '../utils/analytics';
 import { syncInboxTransactions } from '../utils/cloudSync';
 import { parseQuickPhrase } from '../utils/quickPhraseParser';
+import { useFontScale } from '../utils/fontScale';
 import { CloudAccountCard } from './CloudAccountCard';
+import { FontSizeModal } from './FontSizeControl';
 import {
   addDaysToToday,
   formatDateGroupLabel,
@@ -80,8 +82,10 @@ export const QuickAddTab: React.FC<QuickAddTabProps> = ({
   const [todayTotal, setTodayTotal] = useState(0);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [cloudModalVisible, setCloudModalVisible] = useState(false);
+  const [fontModalVisible, setFontModalVisible] = useState(false);
   const [cloudUserEmail, setCloudUserEmail] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const { preset: fontPreset } = useFontScale();
 
   const handleManualRefresh = async () => {
     if (refreshing) return;
@@ -560,6 +564,28 @@ export const QuickAddTab: React.FC<QuickAddTabProps> = ({
                 ) : (
                   <Ionicons name="refresh" size={15} color="#CBD5E1" />
                 )}
+              </Pressable>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.fontIconBtn,
+                  fontPreset !== 'normal' && styles.fontIconBtnActive,
+                  pressed && { opacity: 0.75 },
+                ]}
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  setFontModalVisible(true);
+                }}
+                hitSlop={6}
+                accessibilityLabel="調整字體大小"
+              >
+                <Text
+                  style={[
+                    styles.fontIconText,
+                    fontPreset !== 'normal' && styles.fontIconTextActive,
+                  ]}
+                >
+                  {fontPreset === 'normal' ? 'Aa' : 'Aa+'}
+                </Text>
               </Pressable>
               <Pressable
                 style={({ pressed }) => [
@@ -1200,6 +1226,12 @@ export const QuickAddTab: React.FC<QuickAddTabProps> = ({
         )}
       </ScrollView>
 
+      {/* Font Size (Senior-Friendly) Quick Modal */}
+      <FontSizeModal
+        visible={fontModalVisible}
+        onClose={() => setFontModalVisible(false)}
+      />
+
       {/* Cloud Login & Sync Modal */}
       <Modal
         visible={cloudModalVisible}
@@ -1311,8 +1343,32 @@ const styles = StyleSheet.create({
   },
   heroTopRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
+    gap: 10,
+  },
+  fontIconBtn: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.cardDarkSecondary,
+    borderWidth: 1,
+    borderColor: '#334155',
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  fontIconBtnActive: {
+    borderColor: '#5EEAD4',
+    backgroundColor: 'rgba(94, 234, 212, 0.16)',
+  },
+  fontIconText: {
+    color: '#CBD5E1',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  fontIconTextActive: {
+    color: '#5EEAD4',
   },
   heroLabel: {
     color: '#94A3B8',

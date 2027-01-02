@@ -49,6 +49,7 @@ import {
 import { usePwaInstall } from './src/utils/usePwaInstall';
 import { parseNotificationText } from './src/utils/notificationParser';
 import { configureNotificationHandler } from './src/utils/notifications';
+import { FontScaleProvider } from './src/utils/fontScale';
 
 configureNotificationHandler();
 
@@ -724,7 +725,9 @@ function MainApp() {
 export default function App() {
   return (
     <SafeAreaProvider>
-      <MainApp />
+      <FontScaleProvider>
+        <MainApp />
+      </FontScaleProvider>
     </SafeAreaProvider>
   );
 }

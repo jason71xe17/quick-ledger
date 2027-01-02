@@ -348,7 +348,7 @@ export const FeatureGuideModal: React.FC<FeatureGuideModalProps> = ({
           ))}
 
           <Text style={styles.reopenHint}>
-            隨時可點首頁右上角「? 導覽」重看，或點「🔄」立即同步與更新。
+            隨時可點首頁「Aa」切換長輩特大字體、「? 導覽」重看，或點「🔄」立即同步與更新。
           </Text>
         </ScrollView>
 
